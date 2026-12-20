@@ -3,8 +3,10 @@ package com.abi.ae2telegramnotify.telegram;
 import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 public final class TelegramMessageFormatter {
+    private static final Pattern MC_FORMATTING_CODES = Pattern.compile("(?i)§(?:x(?:§[0-9a-f]){6}|[0-9a-fk-or])");
 
     private TelegramMessageFormatter() {
     }
@@ -184,11 +186,22 @@ public final class TelegramMessageFormatter {
         return sb.toString().trim();
     }
 
+    public static String stripFormattingCodes(@Nullable String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        if (input.indexOf('§') < 0) {
+            return input;
+        }
+        return MC_FORMATTING_CODES.matcher(input).replaceAll("").replaceAll(" {2,}", " ").trim();
+    }
+
     public static String escapeHtml(@Nullable String input) {
         if (input == null) {
             return "";
         }
-        return input.replace("&", "&amp;")
+        return stripFormattingCodes(input)
+                .replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;");
     }

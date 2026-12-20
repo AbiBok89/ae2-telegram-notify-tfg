@@ -97,4 +97,20 @@ class TelegramMessageFormatterTest {
         assertTrue(ru.contains("371887150"));
         assertTrue(ru.contains("ПОДКЛЮЧЕНО"));
     }
+
+    @Test
+    void stripsMinecraftColorAndFormattingCodes() {
+        assertEquals("Улучшенный химический реактор",
+                TelegramMessageFormatter.stripFormattingCodes("§bУлучшенный химический реактор §r"));
+        assertEquals("Электрический поршень (HV)",
+                TelegramMessageFormatter.stripFormattingCodes("Электрический поршень (§6HV§r)"));
+        assertEquals("Test",
+                TelegramMessageFormatter.stripFormattingCodes("§x§f§f§0§0§a§a§lTest§r"));
+
+        String msg = TelegramMessageFormatter.formatCompletionMessage(
+                "ru", "Электрический поршень (§6HV§r)", "10", "AbiBok", "§bMain§r", 10_000_000_000L, null, true, true, false);
+        assertFalse(msg.contains("§"));
+        assertTrue(msg.contains("Электрический поршень (HV)"));
+        assertTrue(msg.contains("Main"));
+    }
 }
