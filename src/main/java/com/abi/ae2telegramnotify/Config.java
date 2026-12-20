@@ -109,7 +109,7 @@ public final class Config {
 
         NOTIFY_ON_CANCEL = BUILDER
                 .comment("If true, also send Telegram notifications when a player's AE2 crafting order is cancelled.")
-                .define("notifyOnCancel", false);
+                .define("notifyOnCancel", true);
 
         STUCK_ALERT_MINUTES = BUILDER
                 .comment("Send a Telegram alert if an active AE2 crafting job makes no progress for this many minutes (0 = disabled).")
