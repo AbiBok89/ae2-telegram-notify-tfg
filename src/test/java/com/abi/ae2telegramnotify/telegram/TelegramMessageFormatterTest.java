@@ -21,11 +21,13 @@ class TelegramMessageFormatterTest {
                 false
         );
 
-        assertTrue(msg.contains("Заказ AE2 завершён"));
-        assertTrue(msg.contains("&lt;Quantum &amp; Core&gt; × 64"));
+        assertTrue(msg.contains("AE2 // CRAFT DONE"));
+        assertTrue(msg.contains("<pre>"));
+        assertTrue(msg.contains("&lt;Quantum &amp; Core&gt;"));
+        assertTrue(msg.contains("× 64"));
         assertTrue(msg.contains("Player&lt;1&gt;"));
         assertTrue(msg.contains("CPU #1 &amp; Main"));
-        assertTrue(msg.contains("2 мин. 14 сек."));
+        assertTrue(msg.contains("02:14"));
         assertFalse(msg.contains("minecraft:overworld"));
     }
 
@@ -44,11 +46,12 @@ class TelegramMessageFormatterTest {
                 true
         );
 
-        assertTrue(msg.contains("AE2 Crafting Order Finished"));
-        assertTrue(msg.contains("ME Glass Cable × 128"));
-        assertTrue(msg.contains("1h 1m 5s"));
+        assertTrue(msg.contains("AE2 // CRAFT DONE"));
+        assertTrue(msg.contains("ME Glass Cable"));
+        assertTrue(msg.contains("× 128"));
+        assertTrue(msg.contains("01:01:05"));
         assertTrue(msg.contains("minecraft:the_end"));
-        assertFalse(msg.contains("CPU:"));
+        assertFalse(msg.contains("CPU "));
     }
 
     @Test
@@ -56,15 +59,16 @@ class TelegramMessageFormatterTest {
         String ru = TelegramMessageFormatter.formatCancelledMessage(
                 "ru", "Steel Ingot", "32", "Abi", "Main CPU", 12_000_000_000L, null, true, true, false
         );
-        assertTrue(ru.contains("Заказ AE2 отменён"));
-        assertTrue(ru.contains("Steel Ingot × 32"));
-        assertTrue(ru.contains("12 сек."));
+        assertTrue(ru.contains("AE2 // CRAFT CANCELLED"));
+        assertTrue(ru.contains("Steel Ingot"));
+        assertTrue(ru.contains("× 32"));
+        assertTrue(ru.contains("00:12"));
 
         String en = TelegramMessageFormatter.formatCancelledMessage(
                 "en", "Steel Ingot", "32", "Abi", null, 5_000_000_000L, "minecraft:overworld", false, true, true
         );
-        assertTrue(en.contains("AE2 Crafting Order Cancelled"));
-        assertTrue(en.contains("Elapsed:"));
+        assertTrue(en.contains("AE2 // CRAFT CANCELLED"));
+        assertTrue(en.contains("Elapsed"));
         assertTrue(en.contains("minecraft:overworld"));
     }
 
@@ -78,9 +82,17 @@ class TelegramMessageFormatterTest {
         );
 
         String summary = TelegramMessageFormatter.formatBatchMessage("ru", entries, true, true, false);
-        assertTrue(summary.contains("Сводка заказов AE2: 2"));
-        assertTrue(summary.contains("Steel Ingot"));
-        assertTrue(summary.contains("Glass"));
-        assertTrue(summary.contains("⚠️"));
+        assertTrue(summary.contains("AE2 // BATCH [2]"));
+        assertTrue(summary.contains("[OK] Steel Ingot × 64 (00:10)"));
+        assertTrue(summary.contains("[--] Glass × 16 (00:03) [отмена]"));
+    }
+
+    @Test
+    void formatsTestMessageInTerminalStyle() {
+        String ru = TelegramMessageFormatter.formatTestMessage("ru", "AbiBok", "371887150");
+        assertTrue(ru.contains("AE2 // TEST OK"));
+        assertTrue(ru.contains("AbiBok"));
+        assertTrue(ru.contains("371887150"));
+        assertTrue(ru.contains("ПОДКЛЮЧЕНО"));
     }
 }

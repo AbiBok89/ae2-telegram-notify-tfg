@@ -114,11 +114,11 @@ class CraftingStuckWatchdogTest {
                 true,
                 true
         );
-        assertTrue(ruOffline.contains("Заказ AE2 завис!"));
+        assertTrue(ruOffline.contains("AE2 // STALL ALERT"));
         assertTrue(ruOffline.contains("Steel &lt;Ingot&gt; &amp; Dust"));
         assertTrue(ruOffline.contains("16 / 64"));
-        assertTrue(ruOffline.contains("10 мин. 0 сек."));
-        assertTrue(ruOffline.contains("неактивен"));
+        assertTrue(ruOffline.contains("10:00"));
+        assertTrue(ruOffline.contains("НЕТ ПИТАНИЯ"));
 
         String enActive = CraftingStuckWatchdog.formatStuckMessage(
                 "en",
@@ -133,9 +133,9 @@ class CraftingStuckWatchdogTest {
                 true,
                 false
         );
-        assertTrue(enActive.contains("AE2 Crafting Order Stuck!"));
-        assertTrue(enActive.contains("15m 0s"));
-        assertTrue(enActive.contains("Check power, channels, and missing resources."));
+        assertTrue(enActive.contains("AE2 // STALL ALERT"));
+        assertTrue(enActive.contains("15:00"));
+        assertTrue(enActive.contains("CHECK RESOURCES"));
         assertFalse(enActive.contains("minecraft:overworld"));
     }
 }

@@ -294,49 +294,28 @@ public final class CraftingStuckWatchdog {
     ) {
         boolean isRu = TelegramMessageFormatter.isRussian(language);
         long stallNanos = Math.max(0L, stallDurationMs) * 1_000_000L;
-        StringBuilder sb = new StringBuilder();
+        int width = 9;
+        StringBuilder table = new StringBuilder();
 
-        if (isRu) {
-            sb.append("⏳ <b>Заказ AE2 завис!</b>\n\n");
-            sb.append("📦 <b>Предмет:</b> ").append(TelegramMessageFormatter.escapeHtml(itemName))
-                    .append(" × ").append(TelegramMessageFormatter.escapeHtml(formattedAmount)).append('\n');
-            sb.append("👤 <b>Игрок:</b> ").append(TelegramMessageFormatter.escapeHtml(playerName)).append('\n');
-            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
-                sb.append("🖥 <b>Процессор:</b> ").append(TelegramMessageFormatter.escapeHtml(cpuName)).append('\n');
-            }
-            if (includeDuration && stallNanos > 0) {
-                sb.append("⏱ <b>Без прогресса:</b> ")
-                        .append(TelegramMessageFormatter.escapeHtml(TelegramMessageFormatter.formatDuration(stallNanos, true)))
-                        .append('\n');
-            }
-            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
-                sb.append("🌍 <b>Измерение:</b> ").append(TelegramMessageFormatter.escapeHtml(dimensionId)).append('\n');
-            }
-            sb.append(cpuActive
-                    ? "💡 Проверьте энергию, каналы и наличие ресурсов."
-                    : "⚡ МЭ-сеть / процессор неактивен — проверьте питание!");
-        } else {
-            sb.append("⏳ <b>AE2 Crafting Order Stuck!</b>\n\n");
-            sb.append("📦 <b>Item:</b> ").append(TelegramMessageFormatter.escapeHtml(itemName))
-                    .append(" × ").append(TelegramMessageFormatter.escapeHtml(formattedAmount)).append('\n');
-            sb.append("👤 <b>Player:</b> ").append(TelegramMessageFormatter.escapeHtml(playerName)).append('\n');
-            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
-                sb.append("🖥 <b>CPU:</b> ").append(TelegramMessageFormatter.escapeHtml(cpuName)).append('\n');
-            }
-            if (includeDuration && stallNanos > 0) {
-                sb.append("⏱ <b>No progress for:</b> ")
-                        .append(TelegramMessageFormatter.escapeHtml(TelegramMessageFormatter.formatDuration(stallNanos, false)))
-                        .append('\n');
-            }
-            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
-                sb.append("🌍 <b>Dimension:</b> ").append(TelegramMessageFormatter.escapeHtml(dimensionId)).append('\n');
-            }
-            sb.append(cpuActive
-                    ? "💡 Check power, channels, and missing resources."
-                    : "⚡ ME network / CPU is offline — check power!");
+        TelegramMessageFormatter.appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
+        TelegramMessageFormatter.appendRow(table, isRu ? "Осталось" : "Remaining", width, formattedAmount);
+        if (includeDuration && stallNanos > 0) {
+            TelegramMessageFormatter.appendRow(table, isRu ? "Простой" : "Stalled", width,
+                    TelegramMessageFormatter.formatTerminalDuration(stallNanos));
         }
+        if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
+            TelegramMessageFormatter.appendRow(table, isRu ? "ЦП" : "CPU", width, cpuName);
+        }
+        TelegramMessageFormatter.appendRow(table, isRu ? "Игрок" : "Player", width, playerName);
+        if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
+            TelegramMessageFormatter.appendRow(table, isRu ? "Измерение" : "Dimension", width, dimensionId);
+        }
+        String status = isRu
+                ? (cpuActive ? "ПРОВЕРЬТЕ РЕСУРСЫ" : "НЕТ ПИТАНИЯ")
+                : (cpuActive ? "CHECK RESOURCES" : "POWER OFFLINE");
+        TelegramMessageFormatter.appendRow(table, isRu ? "Статус" : "Status", width, status);
 
-        return sb.toString().trim();
+        return "⚠️ <b><code>AE2 // STALL ALERT</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     private static Object resolveJobKey(ExecutingCraftingJob job) {

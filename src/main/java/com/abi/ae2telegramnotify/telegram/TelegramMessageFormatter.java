@@ -22,39 +22,22 @@ public final class TelegramMessageFormatter {
             boolean includeDimension
     ) {
         boolean isRu = isRussian(language);
-        StringBuilder sb = new StringBuilder();
-
-        if (isRu) {
-            sb.append("✅ <b>Заказ AE2 завершён!</b>\n\n");
-            sb.append("📦 <b>Предмет:</b> ").append(escapeHtml(itemName))
-                    .append(" × ").append(escapeHtml(formattedAmount)).append('\n');
-            sb.append("👤 <b>Игрок:</b> ").append(escapeHtml(playerName)).append('\n');
-            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
-                sb.append("🖥 <b>Процессор:</b> ").append(escapeHtml(cpuName)).append('\n');
-            }
-            if (includeDuration && elapsedNanos > 0) {
-                sb.append("⏱ <b>Время крафта:</b> ").append(escapeHtml(formatDuration(elapsedNanos, true))).append('\n');
-            }
-            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
-                sb.append("🌍 <b>Измерение:</b> ").append(escapeHtml(dimensionId)).append('\n');
-            }
-        } else {
-            sb.append("✅ <b>AE2 Crafting Order Finished!</b>\n\n");
-            sb.append("📦 <b>Item:</b> ").append(escapeHtml(itemName))
-                    .append(" × ").append(escapeHtml(formattedAmount)).append('\n');
-            sb.append("👤 <b>Player:</b> ").append(escapeHtml(playerName)).append('\n');
-            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
-                sb.append("🖥 <b>CPU:</b> ").append(escapeHtml(cpuName)).append('\n');
-            }
-            if (includeDuration && elapsedNanos > 0) {
-                sb.append("⏱ <b>Duration:</b> ").append(escapeHtml(formatDuration(elapsedNanos, false))).append('\n');
-            }
-            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
-                sb.append("🌍 <b>Dimension:</b> ").append(escapeHtml(dimensionId)).append('\n');
-            }
+        int width = isRu ? 9 : 9;
+        StringBuilder table = new StringBuilder();
+        appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
+        appendRow(table, isRu ? "Кол-во" : "Amount", width, "× " + formattedAmount);
+        if (includeDuration && elapsedNanos > 0) {
+            appendRow(table, isRu ? "Время" : "Time", width, formatTerminalDuration(elapsedNanos));
+        }
+        if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
+            appendRow(table, isRu ? "ЦП" : "CPU", width, cpuName);
+        }
+        appendRow(table, isRu ? "Игрок" : "Player", width, playerName);
+        if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
+            appendRow(table, isRu ? "Измерение" : "Dimension", width, dimensionId);
         }
 
-        return sb.toString().trim();
+        return "✅ <b><code>AE2 // CRAFT DONE</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     public static String formatCancelledMessage(
@@ -70,39 +53,22 @@ public final class TelegramMessageFormatter {
             boolean includeDimension
     ) {
         boolean isRu = isRussian(language);
-        StringBuilder sb = new StringBuilder();
-
-        if (isRu) {
-            sb.append("⚠️ <b>Заказ AE2 отменён</b>\n\n");
-            sb.append("📦 <b>Предмет:</b> ").append(escapeHtml(itemName))
-                    .append(" × ").append(escapeHtml(formattedAmount)).append('\n');
-            sb.append("👤 <b>Игрок:</b> ").append(escapeHtml(playerName)).append('\n');
-            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
-                sb.append("🖥 <b>Процессор:</b> ").append(escapeHtml(cpuName)).append('\n');
-            }
-            if (includeDuration && elapsedNanos > 0) {
-                sb.append("⏱ <b>Прошло времени:</b> ").append(escapeHtml(formatDuration(elapsedNanos, true))).append('\n');
-            }
-            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
-                sb.append("🌍 <b>Измерение:</b> ").append(escapeHtml(dimensionId)).append('\n');
-            }
-        } else {
-            sb.append("⚠️ <b>AE2 Crafting Order Cancelled</b>\n\n");
-            sb.append("📦 <b>Item:</b> ").append(escapeHtml(itemName))
-                    .append(" × ").append(escapeHtml(formattedAmount)).append('\n');
-            sb.append("👤 <b>Player:</b> ").append(escapeHtml(playerName)).append('\n');
-            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
-                sb.append("🖥 <b>CPU:</b> ").append(escapeHtml(cpuName)).append('\n');
-            }
-            if (includeDuration && elapsedNanos > 0) {
-                sb.append("⏱ <b>Elapsed:</b> ").append(escapeHtml(formatDuration(elapsedNanos, false))).append('\n');
-            }
-            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
-                sb.append("🌍 <b>Dimension:</b> ").append(escapeHtml(dimensionId)).append('\n');
-            }
+        int width = 9;
+        StringBuilder table = new StringBuilder();
+        appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
+        appendRow(table, isRu ? "Кол-во" : "Amount", width, "× " + formattedAmount);
+        if (includeDuration && elapsedNanos > 0) {
+            appendRow(table, isRu ? "Прошло" : "Elapsed", width, formatTerminalDuration(elapsedNanos));
+        }
+        if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
+            appendRow(table, isRu ? "ЦП" : "CPU", width, cpuName);
+        }
+        appendRow(table, isRu ? "Игрок" : "Player", width, playerName);
+        if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
+            appendRow(table, isRu ? "Измерение" : "Dimension", width, dimensionId);
         }
 
-        return sb.toString().trim();
+        return "⛔ <b><code>AE2 // CRAFT CANCELLED</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     public static String formatBatchMessage(
@@ -122,63 +88,75 @@ public final class TelegramMessageFormatter {
         }
 
         boolean isRu = isRussian(language);
-        boolean anyCancelled = entries.stream().anyMatch(NotificationBatcher.BatchEntry::cancelled);
         boolean allCancelled = entries.stream().allMatch(NotificationBatcher.BatchEntry::cancelled);
+        boolean anyCancelled = entries.stream().anyMatch(NotificationBatcher.BatchEntry::cancelled);
 
-        StringBuilder sb = new StringBuilder();
-        if (isRu) {
-            if (allCancelled) {
-                sb.append("⚠️ <b>Отменено заказов AE2: ").append(entries.size()).append("</b>\n\n");
-            } else if (anyCancelled) {
-                sb.append("📋 <b>Сводка заказов AE2: ").append(entries.size()).append("</b>\n\n");
-            } else {
-                sb.append("✅ <b>Завершено заказов AE2: ").append(entries.size()).append("</b>\n\n");
-            }
-        } else {
-            if (allCancelled) {
-                sb.append("⚠️ <b>AE2 Orders Cancelled: ").append(entries.size()).append("</b>\n\n");
-            } else if (anyCancelled) {
-                sb.append("📋 <b>AE2 Orders Summary: ").append(entries.size()).append("</b>\n\n");
-            } else {
-                sb.append("✅ <b>AE2 Orders Finished: ").append(entries.size()).append("</b>\n\n");
-            }
-        }
+        String icon = allCancelled ? "⛔" : (anyCancelled ? "📦" : "✅");
+        String header = allCancelled
+                ? "AE2 // CANCELLED [" + entries.size() + "]"
+                : "AE2 // BATCH [" + entries.size() + "]";
 
+        StringBuilder table = new StringBuilder();
         int maxShown = 20;
         int count = Math.min(entries.size(), maxShown);
         for (int i = 0; i < count; i++) {
             NotificationBatcher.BatchEntry e = entries.get(i);
-            sb.append(e.cancelled() ? "⚠️ " : "✅ ")
-                    .append("<b>").append(escapeHtml(e.itemName())).append("</b> × ")
+            table.append(e.cancelled() ? "[--] " : "[OK] ")
+                    .append(escapeHtml(e.itemName()))
+                    .append(" × ")
                     .append(escapeHtml(e.formattedAmount()));
             if (includeDuration && e.elapsedNanos() > 0) {
-                sb.append(" (").append(escapeHtml(formatDuration(e.elapsedNanos(), isRu))).append(")");
+                table.append(" (").append(escapeHtml(formatTerminalDuration(e.elapsedNanos()))).append(')');
+            }
+            if (e.cancelled()) {
+                table.append(isRu ? " [отмена]" : " [cancel]");
             }
             if (includeCpuName && e.cpuName() != null && !e.cpuName().isBlank()) {
-                sb.append(" · ").append(escapeHtml(e.cpuName()));
+                table.append(" · ").append(escapeHtml(e.cpuName()));
             }
-            sb.append('\n');
+            table.append('\n');
         }
 
         if (entries.size() > maxShown) {
             int remaining = entries.size() - maxShown;
-            sb.append(isRu ? "… и ещё " + remaining : "… and " + remaining + " more");
+            table.append(isRu ? "... +" + remaining : "... +" + remaining + " more");
         }
 
-        return sb.toString().trim();
+        return icon + " <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     public static String formatTestMessage(String language, String playerName, String chatId) {
-        if (isRussian(language)) {
-            return "🔔 <b>Тестовое уведомление AE2 Telegram Notify</b>\n\n"
-                    + "👤 <b>Игрок:</b> " + escapeHtml(playerName) + "\n"
-                    + "💬 <b>Chat ID:</b> <code>" + escapeHtml(chatId) + "</code>\n"
-                    + "Всё настроено и работает корректно!";
+        boolean isRu = isRussian(language);
+        int width = 7;
+        StringBuilder table = new StringBuilder();
+        appendRow(table, isRu ? "Игрок" : "Player", width, playerName);
+        appendRow(table, "Chat ID", width, chatId);
+        appendRow(table, isRu ? "Статус" : "Status", width, isRu ? "ПОДКЛЮЧЕНО" : "CONNECTED");
+
+        return "🔔 <b><code>AE2 // TEST OK</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+    }
+
+    public static void appendRow(StringBuilder sb, String label, int labelWidth, @Nullable String value) {
+        sb.append(escapeHtml(label));
+        for (int i = label.length(); i < labelWidth; i++) {
+            sb.append(' ');
         }
-        return "🔔 <b>AE2 Telegram Notify Test Message</b>\n\n"
-                + "👤 <b>Player:</b> " + escapeHtml(playerName) + "\n"
-                + "💬 <b>Chat ID:</b> <code>" + escapeHtml(chatId) + "</code>\n"
-                + "Everything is configured and working!";
+        sb.append(" : ").append(escapeHtml(value)).append('\n');
+    }
+
+    public static String formatTerminalDuration(long elapsedNanos) {
+        long totalSeconds = Math.max(0L, elapsedNanos / 1_000_000_000L);
+        if (totalSeconds == 0) {
+            long millis = Math.max(1L, elapsedNanos / 1_000_000L);
+            return millis + "ms";
+        }
+        long hours = totalSeconds / 3600;
+        long minutes = (totalSeconds % 3600) / 60;
+        long seconds = totalSeconds % 60;
+        if (hours > 0) {
+            return String.format(Locale.ROOT, "%02d:%02d:%02d", hours, minutes, seconds);
+        }
+        return String.format(Locale.ROOT, "%02d:%02d", minutes, seconds);
     }
 
     public static String formatDuration(long elapsedNanos, boolean russian) {
