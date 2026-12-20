@@ -129,6 +129,8 @@ public class PlayerTelegramStore {
         Integer normalizedThreadId = (threadId != null && threadId > 0) ? threadId : null;
         PlayerBinding existing = bindings.get(playerUuid);
         Boolean previousOfflineOnly = existing != null ? existing.onlyWhenOffline : null;
+        Boolean previousDashboard = existing != null ? existing.dashboardEnabled : null;
+        Integer previousMaxKeep = existing != null ? existing.maxVisibleNotifications : null;
 
         PlayerBinding binding = new PlayerBinding(
                 playerName,
@@ -138,6 +140,8 @@ public class PlayerTelegramStore {
                 previousOfflineOnly,
                 Instant.now().getEpochSecond()
         );
+        binding.dashboardEnabled = previousDashboard;
+        binding.maxVisibleNotifications = previousMaxKeep;
         bindings.put(playerUuid, binding);
         pendingLinks.remove(playerUuid);
         dirty = true;
@@ -177,30 +181,101 @@ public class PlayerTelegramStore {
         return true;
     }
 
+    private static final Type STATE_TYPE = new TypeToken<StateData>() {}.getType();
+
     public long loadUpdateOffset() {
-        Path statePath = getStatePath();
-        if (!Files.exists(statePath)) {
-            return 0L;
-        }
-        try {
-            String raw = Files.readString(statePath, StandardCharsets.UTF_8).trim();
-            if (raw.isEmpty()) {
-                return 0L;
-            }
-            com.google.gson.JsonObject obj = com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
-            if (obj.has("lastUpdateOffset")) {
-                return Math.max(0L, obj.get("lastUpdateOffset").getAsLong());
-            }
-        } catch (Exception e) {
-            LOGGER.warn("Failed to load Telegram update offset from {}: {}", statePath, e.getMessage());
-        }
-        return 0L;
+        return readState().lastUpdateOffset;
     }
 
     public synchronized void saveUpdateOffset(long offset) {
         if (offset <= 0L) {
             return;
         }
+        StateData state = readState();
+        if (offset > state.lastUpdateOffset) {
+            state.lastUpdateOffset = offset;
+            writeState(state);
+        }
+    }
+
+    public Map<String, Long> loadDashboardMessageIds() {
+        StateData state = readState();
+        return state.dashboardMessages != null ? new LinkedHashMap<>(state.dashboardMessages) : new LinkedHashMap<>();
+    }
+
+    public synchronized void saveDashboardMessageId(String chatKey, long messageId) {
+        if (chatKey == null || chatKey.isBlank()) {
+            return;
+        }
+        StateData state = readState();
+        if (state.dashboardMessages == null) {
+            state.dashboardMessages = new LinkedHashMap<>();
+        }
+        if (messageId > 0L) {
+            state.dashboardMessages.put(chatKey, messageId);
+        } else {
+            state.dashboardMessages.remove(chatKey);
+        }
+        writeState(state);
+    }
+
+    public Map<String, java.util.List<Long>> loadRecentNotificationIds() {
+        StateData state = readState();
+        Map<String, java.util.List<Long>> copy = new LinkedHashMap<>();
+        if (state.recentNotificationIds != null) {
+            for (var e : state.recentNotificationIds.entrySet()) {
+                if (e.getValue() != null) {
+                    copy.put(e.getKey(), new java.util.ArrayList<>(e.getValue()));
+                }
+            }
+        }
+        return copy;
+    }
+
+    public synchronized void saveRecentNotificationIds(String chatKey, java.util.List<Long> messageIds) {
+        if (chatKey == null || chatKey.isBlank()) {
+            return;
+        }
+        StateData state = readState();
+        if (state.recentNotificationIds == null) {
+            state.recentNotificationIds = new LinkedHashMap<>();
+        }
+        if (messageIds == null || messageIds.isEmpty()) {
+            state.recentNotificationIds.remove(chatKey);
+        } else {
+            state.recentNotificationIds.put(chatKey, new java.util.ArrayList<>(messageIds));
+        }
+        writeState(state);
+    }
+
+    private StateData readState() {
+        Path statePath = getStatePath();
+        if (!Files.exists(statePath)) {
+            return new StateData();
+        }
+        try {
+            String raw = Files.readString(statePath, StandardCharsets.UTF_8).trim();
+            if (raw.isEmpty()) {
+                return new StateData();
+            }
+            StateData loaded = GSON.fromJson(raw, STATE_TYPE);
+            if (loaded != null) {
+                loaded.lastUpdateOffset = Math.max(0L, loaded.lastUpdateOffset);
+                if (loaded.dashboardMessages == null) {
+                    loaded.dashboardMessages = new LinkedHashMap<>();
+                }
+                if (loaded.recentNotificationIds == null) {
+                    loaded.recentNotificationIds = new LinkedHashMap<>();
+                }
+                return loaded;
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Failed to load Telegram state from {}: {}", statePath, e.getMessage());
+        }
+        return new StateData();
+    }
+
+    private void writeState(StateData state) {
         Path statePath = getStatePath();
         Path tempPath = statePath.resolveSibling(statePath.getFileName().toString() + ".tmp");
         try {
@@ -208,21 +283,25 @@ public class PlayerTelegramStore {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            com.google.gson.JsonObject obj = new com.google.gson.JsonObject();
-            obj.addProperty("lastUpdateOffset", offset);
-            Files.writeString(tempPath, GSON.toJson(obj), StandardCharsets.UTF_8);
+            Files.writeString(tempPath, GSON.toJson(state), StandardCharsets.UTF_8);
             try {
                 Files.move(tempPath, statePath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(tempPath, statePath, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException e) {
-            LOGGER.warn("Failed to save Telegram update offset to {}: {}", statePath, e.getMessage());
+            LOGGER.warn("Failed to save Telegram state to {}: {}", statePath, e.getMessage());
             try {
                 Files.deleteIfExists(tempPath);
             } catch (IOException ignored) {
             }
         }
+    }
+
+    private static final class StateData {
+        long lastUpdateOffset = 0L;
+        Map<String, Long> dashboardMessages = new LinkedHashMap<>();
+        Map<String, java.util.List<Long>> recentNotificationIds = new LinkedHashMap<>();
     }
 
     private Path getStatePath() {
@@ -251,6 +330,45 @@ public class PlayerTelegramStore {
             return existing.onlyWhenOffline;
         }
         return globalDefault;
+    }
+
+    public boolean toggleDashboardEnabled(UUID playerUuid, boolean globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null) {
+            return globalDefault;
+        }
+        boolean current = existing.dashboardEnabled != null ? existing.dashboardEnabled : globalDefault;
+        existing.dashboardEnabled = !current;
+        dirty = true;
+        save();
+        return existing.dashboardEnabled;
+    }
+
+    public boolean isEffectiveDashboardEnabled(UUID playerUuid, boolean globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing != null && existing.dashboardEnabled != null) {
+            return existing.dashboardEnabled;
+        }
+        return globalDefault;
+    }
+
+    public boolean setMaxVisibleNotifications(UUID playerUuid, int maxKeep) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null) {
+            return false;
+        }
+        existing.maxVisibleNotifications = Math.max(0, Math.min(50, maxKeep));
+        dirty = true;
+        save();
+        return true;
+    }
+
+    public int getEffectiveMaxVisibleNotifications(UUID playerUuid, int globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing != null && existing.maxVisibleNotifications != null && existing.maxVisibleNotifications >= 0) {
+            return existing.maxVisibleNotifications;
+        }
+        return Math.max(0, globalDefault);
     }
 
     public void updateKnownName(UUID playerUuid, String playerName) {
@@ -336,6 +454,10 @@ public class PlayerTelegramStore {
         public boolean enabled;
         @Nullable
         public Boolean onlyWhenOffline;
+        @Nullable
+        public Boolean dashboardEnabled;
+        @Nullable
+        public Integer maxVisibleNotifications;
         public long boundAtEpochSeconds;
 
         public PlayerBinding() {

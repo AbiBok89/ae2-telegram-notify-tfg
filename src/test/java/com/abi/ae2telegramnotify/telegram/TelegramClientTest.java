@@ -287,9 +287,38 @@ class TelegramClientTest {
             assertEquals("secret-worker-key", capturedKey.get());
             JsonObject parsed = JsonParser.parseString(capturedBody.get()).getAsJsonObject();
             assertEquals("123456", parsed.get("chat_id").getAsString());
+            assertEquals(99L, res.messageId());
         } finally {
             TelegramClient.setApiKey("");
         }
+    }
+
+    @Test
+    void editAndDeleteMessageHandleNotModified() {
+        server.createContext("/botEDIT_TOKEN/editMessageText", exchange -> {
+            byte[] out = "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: message is not modified\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(400, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.createContext("/botEDIT_TOKEN/deleteMessage", exchange -> {
+            byte[] out = "{\"ok\":true,\"result\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+
+        TelegramClient.SendResult editRes = TelegramClient
+                .editMessageAsync(baseUrl, "EDIT_TOKEN", "123", 42L, "<b>Same</b>", 5, TelegramClient.ProxyConfig.NONE)
+                .join();
+        assertTrue(editRes.ok());
+        assertEquals(42L, editRes.messageId());
+
+        TelegramClient.SendResult delRes = TelegramClient
+                .deleteMessageAsync(baseUrl, "EDIT_TOKEN", "123", 42L, 5, TelegramClient.ProxyConfig.NONE)
+                .join();
+        assertTrue(delRes.ok());
     }
 
     private static void handleSingleSocks5Client(

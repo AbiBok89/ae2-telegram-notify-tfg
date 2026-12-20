@@ -1,0 +1,67 @@
+package com.abi.ae2telegramnotify.handler;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class CraftingDashboardManagerTest {
+
+    @Test
+    void trimMessageIdsHandles1_3_5AndZero() {
+        List<Long> ids1 = new ArrayList<>(List.of(10L, 11L, 12L));
+        List<Long> del1 = CraftingDashboardManager.trimMessageIds(ids1, 1);
+        assertEquals(List.of(10L, 11L), del1);
+        assertEquals(List.of(12L), ids1);
+
+        List<Long> ids3 = new ArrayList<>(List.of(1L, 2L, 3L, 4L, 5L));
+        List<Long> del3 = CraftingDashboardManager.trimMessageIds(ids3, 3);
+        assertEquals(List.of(1L, 2L), del3);
+        assertEquals(List.of(3L, 4L, 5L), ids3);
+
+        List<Long> ids5 = new ArrayList<>(List.of(1L, 2L, 3L));
+        assertTrue(CraftingDashboardManager.trimMessageIds(ids5, 5).isEmpty());
+        assertEquals(List.of(1L, 2L, 3L), ids5);
+
+        List<Long> ids0 = new ArrayList<>(List.of(1L, 2L, 3L, 4L));
+        assertTrue(CraftingDashboardManager.trimMessageIds(ids0, 0).isEmpty());
+        assertEquals(4, ids0.size());
+    }
+
+    @Test
+    void formatsRussianAndEnglishDashboardWithProgressBar() {
+        List<CraftingDashboardManager.CpuSnapshot> cpus = List.of(
+                new CraftingDashboardManager.CpuSnapshot("Main", 65536L, 4, true,
+                        "Стальной слиток", "64", 60, 72_000_000_000L),
+                new CraftingDashboardManager.CpuSnapshot("#2", 16384L, 2, false,
+                        null, null, 0, 0L)
+        );
+
+        String ru = CraftingDashboardManager.formatDashboardMessage("ru", cpus);
+        assertTrue(ru.contains("AE2 // СТАТУС ЦП"));
+        assertTrue(ru.contains("1/2 занято | Свободно: 1"));
+        assertTrue(ru.contains("Main (64K · 4x)"));
+        assertTrue(ru.contains("Стальной слиток × 64"));
+        assertTrue(ru.contains("██████░░░░"));
+        assertTrue(ru.contains("60% · 01:12"));
+        assertTrue(ru.contains("#2 (16K · 2x) — свободен"));
+
+        String en = CraftingDashboardManager.formatDashboardMessage("en", cpus);
+        assertTrue(en.contains("AE2 // CPU STATUS"));
+        assertTrue(en.contains("1/2 busy | Free: 1"));
+        assertTrue(en.contains("— idle"));
+    }
+
+    @Test
+    void collapsesFreeCpusWhenMoreThanSix() {
+        List<CraftingDashboardManager.CpuSnapshot> cpus = new ArrayList<>();
+        for (int i = 1; i <= 8; i++) {
+            cpus.add(new CraftingDashboardManager.CpuSnapshot("#" + i, 65536L, 1, false, null, null, 0, 0L));
+        }
+        String ru = CraftingDashboardManager.formatDashboardMessage("ru", cpus);
+        assertTrue(ru.contains("0/8 занято | Свободно: 8"));
+        assertTrue(ru.contains("[OK] Свободно ЦП: 8"));
+    }
+}

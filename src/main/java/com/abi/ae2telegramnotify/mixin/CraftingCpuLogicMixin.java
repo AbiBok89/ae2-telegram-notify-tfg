@@ -7,6 +7,7 @@ import appeng.crafting.execution.ExecutingCraftingJob;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.me.service.CraftingService;
 import com.abi.ae2telegramnotify.handler.CraftingCompletionHandler;
+import com.abi.ae2telegramnotify.handler.CraftingDashboardManager;
 import com.abi.ae2telegramnotify.handler.CraftingStuckWatchdog;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -43,6 +44,7 @@ public abstract class CraftingCpuLogicMixin {
             return;
         }
         this.ae2tg$watchdogTickCounter = 0;
+        CraftingDashboardManager.observeCluster(this.cluster, this.job);
         CraftingStuckWatchdog.onJobTick(this.cluster, this.job);
     }
 

@@ -311,6 +311,107 @@ public final class TelegramClient {
         });
     }
 
+    public static CompletableFuture<SendResult> editMessageAsync(
+            String apiBaseUrl,
+            String botToken,
+            String chatId,
+            long messageId,
+            String htmlMessage,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("chat_id", chatId.trim());
+        payload.addProperty("message_id", messageId);
+        payload.addProperty("text", htmlMessage);
+        payload.addProperty("parse_mode", "HTML");
+        payload.addProperty("disable_web_page_preview", true);
+        return postJsonMethodAsync(apiBaseUrl, botToken, "editMessageText", payload.toString(), timeoutSeconds, proxyConfig)
+                .thenApply(result -> {
+                    if (!result.ok() && result.error() != null
+                            && result.error().toLowerCase(Locale.ROOT).contains("message is not modified")) {
+                        return SendResult.success(result.statusCode(), messageId);
+                    }
+                    return result;
+                });
+    }
+
+    public static CompletableFuture<SendResult> deleteMessageAsync(
+            String apiBaseUrl,
+            String botToken,
+            String chatId,
+            long messageId,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("chat_id", chatId.trim());
+        payload.addProperty("message_id", messageId);
+        return postJsonMethodAsync(apiBaseUrl, botToken, "deleteMessage", payload.toString(), timeoutSeconds, proxyConfig);
+    }
+
+    public static CompletableFuture<SendResult> pinMessageAsync(
+            String apiBaseUrl,
+            String botToken,
+            String chatId,
+            long messageId,
+            boolean disableNotification,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("chat_id", chatId.trim());
+        payload.addProperty("message_id", messageId);
+        payload.addProperty("disable_notification", disableNotification);
+        return postJsonMethodAsync(apiBaseUrl, botToken, "pinChatMessage", payload.toString(), timeoutSeconds, proxyConfig);
+    }
+
+    private static CompletableFuture<SendResult> postJsonMethodAsync(
+            String apiBaseUrl,
+            String botToken,
+            String method,
+            String jsonBody,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
+        if (!isConfigured(botToken)) {
+            return CompletableFuture.completedFuture(SendResult.failure(0, "Neither Telegram botToken nor apiKey is configured"));
+        }
+        ensureInitialized();
+        String normalizedBase = normalizeBaseUrl(apiBaseUrl);
+        URI uri = buildApiUri(normalizedBase, botToken, method);
+        int clampedTimeout = Math.max(2, timeoutSeconds);
+        ProxyConfig effectiveProxy = proxyConfig != null ? proxyConfig : ProxyConfig.NONE;
+
+        if (effectiveProxy.isEnabled()) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    RawHttpResponse resp = executeViaProxy(uri, "POST", jsonBody, clampedTimeout, effectiveProxy);
+                    return parseSendResponse(resp.statusCode(), resp.body());
+                } catch (Exception ex) {
+                    String safeMsg = redactSecrets(ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
+                    LOGGER.warn("Failed Telegram {} via proxy {}: {}", method, effectiveProxy.describe(), safeMsg);
+                    return SendResult.failure(0, safeMsg);
+                }
+            }, executor);
+        }
+
+        HttpRequest request = applyAuthHeader(HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofSeconds(clampedTimeout))
+                .header("Content-Type", "application/json; charset=UTF-8"))
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8))
+                .build();
+
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                .thenApply(response -> parseSendResponse(response.statusCode(), response.body()))
+                .exceptionally(ex -> {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String safeMsg = redactSecrets(cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName());
+                    LOGGER.warn("Failed Telegram {}: {}", method, safeMsg);
+                    return SendResult.failure(0, safeMsg);
+                });
+    }
+
     public static CompletableFuture<OptionalUsername> getBotUsernameAsync(
             String apiBaseUrl,
             String botToken,
@@ -811,7 +912,17 @@ public final class TelegramClient {
             JsonObject json = JsonParser.parseString(body).getAsJsonObject();
             boolean ok = json.has("ok") && json.get("ok").getAsBoolean();
             if (ok) {
-                return SendResult.success(statusCode);
+                long messageId = 0L;
+                if (json.has("result") && json.get("result").isJsonObject()) {
+                    JsonObject resultObj = json.getAsJsonObject("result");
+                    if (resultObj.has("message_id") && resultObj.get("message_id").isJsonPrimitive()) {
+                        try {
+                            messageId = resultObj.get("message_id").getAsLong();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+                return SendResult.success(statusCode, messageId);
             }
             String desc = json.has("description") ? json.get("description").getAsString() : "Unknown Telegram API error";
             int retryAfter = 0;
@@ -821,7 +932,7 @@ public final class TelegramClient {
                     retryAfter = Math.max(0, params.get("retry_after").getAsInt());
                 }
             }
-            return new SendResult(false, statusCode, redactSecrets(desc), retryAfter);
+            return new SendResult(false, statusCode, redactSecrets(desc), retryAfter, 0L);
         } catch (Exception e) {
             if (statusCode >= 200 && statusCode < 300) {
                 return SendResult.success(statusCode);
@@ -984,13 +1095,21 @@ public final class TelegramClient {
     public record OptionalUsername(@Nullable String username, @Nullable String error) {
     }
 
-    public record SendResult(boolean ok, int statusCode, @Nullable String error, int retryAfterSeconds) {
+    public record SendResult(boolean ok, int statusCode, @Nullable String error, int retryAfterSeconds, long messageId) {
+        public SendResult(boolean ok, int statusCode, @Nullable String error, int retryAfterSeconds) {
+            this(ok, statusCode, error, retryAfterSeconds, 0L);
+        }
+
         public static SendResult success(int statusCode) {
-            return new SendResult(true, statusCode, null, 0);
+            return new SendResult(true, statusCode, null, 0, 0L);
+        }
+
+        public static SendResult success(int statusCode, long messageId) {
+            return new SendResult(true, statusCode, null, 0, messageId);
         }
 
         public static SendResult failure(int statusCode, String error) {
-            return new SendResult(false, statusCode, error, 0);
+            return new SendResult(false, statusCode, error, 0, 0L);
         }
     }
 

@@ -37,6 +37,11 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue INCLUDE_DURATION;
     public static final ForgeConfigSpec.BooleanValue INCLUDE_DIMENSION;
 
+    public static final ForgeConfigSpec.BooleanValue DASHBOARD_ENABLED;
+    public static final ForgeConfigSpec.IntValue DASHBOARD_UPDATE_SECONDS;
+    public static final ForgeConfigSpec.BooleanValue DASHBOARD_PIN_MESSAGE;
+    public static final ForgeConfigSpec.IntValue MAX_VISIBLE_NOTIFICATIONS;
+
     public static final ForgeConfigSpec SPEC;
 
     static {
@@ -153,6 +158,26 @@ public final class Config {
         INCLUDE_DIMENSION = BUILDER
                 .comment("Include the world dimension ID where the Crafting CPU is located.")
                 .define("includeDimension", false);
+
+        BUILDER.pop();
+
+        BUILDER.push("dashboard");
+
+        DASHBOARD_ENABLED = BUILDER
+                .comment("Show a live AE2 Crafting CPU status message in Telegram (edited in place, can be toggled per player via /aenotify dashboard).")
+                .define("dashboardEnabled", true);
+
+        DASHBOARD_UPDATE_SECONDS = BUILDER
+                .comment("Minimum interval in seconds between dashboard updates (sent only when content changes).")
+                .defineInRange("dashboardUpdateSeconds", 15, 5, 300);
+
+        DASHBOARD_PIN_MESSAGE = BUILDER
+                .comment("Automatically pin the live CPU dashboard message when it is first created.")
+                .define("dashboardPinMessage", true);
+
+        MAX_VISIBLE_NOTIFICATIONS = BUILDER
+                .comment("Maximum number of completion/cancel notifications to keep below the dashboard (e.g. 1, 3, or 5; 0 = keep all). Can be overridden per player via /aenotify keep <N>.")
+                .defineInRange("maxVisibleNotifications", 3, 0, 50);
 
         BUILDER.pop();
 

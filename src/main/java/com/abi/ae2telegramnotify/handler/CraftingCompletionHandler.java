@@ -134,6 +134,7 @@ public final class CraftingCompletionHandler {
             String dimensionId = serverLevel.dimension().location().toString();
 
             PlayerTelegramStore.ResolvedTarget target = targetOpt.get();
+            CraftingDashboardManager.observeCluster(cluster, job);
             boolean personalBinding = store.getBinding(playerUuid) != null
                     && store.getBinding(playerUuid).enabled;
 
@@ -200,6 +201,18 @@ public final class CraftingCompletionHandler {
                             }
                         }
                     }
+                } else {
+                    PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+                    int globalMax = Config.MAX_VISIBLE_NOTIFICATIONS.get();
+                    int effectiveMax = globalMax;
+                    for (NotificationBatcher.BatchEntry entry : entries) {
+                        if (entry.personalBinding()) {
+                            effectiveMax = store.getEffectiveMaxVisibleNotifications(entry.playerUuid(), globalMax);
+                            break;
+                        }
+                    }
+                    CraftingDashboardManager.recordNotification(target, result.messageId(), effectiveMax);
+                    CraftingDashboardManager.forceRefreshNextTick();
                 }
             });
         } catch (Exception e) {

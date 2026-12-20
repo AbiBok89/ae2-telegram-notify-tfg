@@ -1,10 +1,12 @@
 package com.abi.ae2telegramnotify.command;
 
 import com.abi.ae2telegramnotify.Config;
+import com.abi.ae2telegramnotify.handler.CraftingDashboardManager;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -43,6 +45,11 @@ public final class NotifyCommands {
                         .executes(NotifyCommands::toggleSelf))
                 .then(Commands.literal("offlineonly")
                         .executes(NotifyCommands::toggleOfflineOnly))
+                .then(Commands.literal("dashboard")
+                        .executes(NotifyCommands::toggleDashboard))
+                .then(Commands.literal("keep")
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0, 50))
+                                .executes(NotifyCommands::setKeepCount)))
                 .then(Commands.literal("status")
                         .executes(NotifyCommands::statusSelf))
                 .then(Commands.literal("test")
@@ -310,6 +317,49 @@ public final class NotifyCommands {
         return 1;
     }
 
+    private static int toggleDashboard(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        if (store.getBinding(player.getUUID()) == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        boolean nowEnabled = store.toggleDashboardEnabled(player.getUUID(), Config.DASHBOARD_ENABLED.get());
+        if (nowEnabled) {
+            CraftingDashboardManager.forceRefreshNextTick();
+        }
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                nowEnabled
+                        ? tr("Живая панель ЦП в Telegram включена.", "Live CPU dashboard in Telegram enabled.")
+                        : tr("Живая панель ЦП в Telegram выключена.", "Live CPU dashboard in Telegram disabled.")
+        ).withStyle(nowEnabled ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
+        return 1;
+    }
+
+    private static int setKeepCount(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        if (store.getBinding(player.getUUID()) == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        int count = IntegerArgumentType.getInteger(ctx, "count");
+        store.setMaxVisibleNotifications(player.getUUID(), count);
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                count == 0
+                        ? tr("Автоудаление старых уведомлений выключено (хранятся все).", "Auto-delete of old notifications disabled (keeping all).")
+                        : tr("В чате будет храниться последних уведомлений: " + count + " (старые удаляются автоматически).",
+                        "Keeping the last " + count + " notifications in chat (older ones are auto-deleted).")
+        ).withStyle(ChatFormatting.AQUA), false);
+        return 1;
+    }
+
     private static int statusSelf(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
@@ -333,7 +383,13 @@ public final class NotifyCommands {
             msg.append(tr("Ваши уведомления: ", "Your notifications: "))
                     .append(binding.enabled ? tr("включены", "enabled") : tr("на паузе", "paused")).append("\n");
             msg.append(tr("Только оффлайн: ", "Offline only: "))
-                    .append(offlineOnly ? tr("да", "yes") : tr("нет", "no"));
+                    .append(offlineOnly ? tr("да", "yes") : tr("нет", "no")).append("\n");
+            boolean dashEnabled = store.isEffectiveDashboardEnabled(player.getUUID(), Config.DASHBOARD_ENABLED.get());
+            int keepCount = store.getEffectiveMaxVisibleNotifications(player.getUUID(), Config.MAX_VISIBLE_NOTIFICATIONS.get());
+            msg.append(tr("Панель ЦП: ", "CPU dashboard: "))
+                    .append(dashEnabled ? tr("вкл", "on") : tr("выкл", "off")).append("\n");
+            msg.append(tr("Хранить уведомлений: ", "Keep notifications: "))
+                    .append(keepCount == 0 ? tr("все", "all") : String.valueOf(keepCount));
         } else if (defaultChat != null && !defaultChat.isBlank()) {
             msg.append(tr(
                     "Персональный chat_id не задан (используется общий чат сервера).",

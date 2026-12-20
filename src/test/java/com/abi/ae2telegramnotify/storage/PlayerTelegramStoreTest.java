@@ -106,5 +106,18 @@ class PlayerTelegramStoreTest {
 
         store.saveUpdateOffset(98765L);
         assertEquals(98765L, store.loadUpdateOffset());
+
+        // Dashboard state and recent notification IDs persist without clobbering offset
+        store.saveDashboardMessageId("12345", 555L);
+        store.saveRecentNotificationIds("12345", java.util.List.of(601L, 602L, 603L));
+        assertEquals(98765L, store.loadUpdateOffset());
+        assertEquals(555L, store.loadDashboardMessageIds().get("12345"));
+        assertEquals(java.util.List.of(601L, 602L, 603L), store.loadRecentNotificationIds().get("12345"));
+
+        // Per-player dashboard & keep preferences
+        assertTrue(store.isEffectiveDashboardEnabled(uuid, true));
+        assertFalse(store.toggleDashboardEnabled(uuid, true));
+        assertTrue(store.setMaxVisibleNotifications(uuid, 5));
+        assertEquals(5, store.getEffectiveMaxVisibleNotifications(uuid, 3));
     }
 }
