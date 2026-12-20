@@ -37,7 +37,8 @@ public final class TelegramMessageFormatter {
             appendRow(table, isRu ? "Измерение" : "Dimension", width, dimensionId);
         }
 
-        return "✅ <b><code>AE2 // CRAFT DONE</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        String header = isRu ? "AE2 // ГОТОВО" : "AE2 // CRAFT DONE";
+        return "✅ <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     public static String formatCancelledMessage(
@@ -68,7 +69,8 @@ public final class TelegramMessageFormatter {
             appendRow(table, isRu ? "Измерение" : "Dimension", width, dimensionId);
         }
 
-        return "⛔ <b><code>AE2 // CRAFT CANCELLED</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        String header = isRu ? "AE2 // ОТМЕНЕНО" : "AE2 // CRAFT CANCELLED";
+        return "⛔ <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     public static String formatBatchMessage(
@@ -93,8 +95,8 @@ public final class TelegramMessageFormatter {
 
         String icon = allCancelled ? "⛔" : (anyCancelled ? "📦" : "✅");
         String header = allCancelled
-                ? "AE2 // CANCELLED [" + entries.size() + "]"
-                : "AE2 // BATCH [" + entries.size() + "]";
+                ? (isRu ? "AE2 // ОТМЕНЕНО [" : "AE2 // CANCELLED [") + entries.size() + "]"
+                : (isRu ? "AE2 // СВОДКА [" : "AE2 // BATCH [") + entries.size() + "]";
 
         StringBuilder table = new StringBuilder();
         int maxShown = 20;
@@ -133,7 +135,8 @@ public final class TelegramMessageFormatter {
         appendRow(table, "Chat ID", width, chatId);
         appendRow(table, isRu ? "Статус" : "Status", width, isRu ? "ПОДКЛЮЧЕНО" : "CONNECTED");
 
-        return "🔔 <b><code>AE2 // TEST OK</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        String header = isRu ? "AE2 // ТЕСТ ОК" : "AE2 // TEST OK";
+        return "🔔 <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
     }
 
     public static void appendRow(StringBuilder sb, String label, int labelWidth, @Nullable String value) {

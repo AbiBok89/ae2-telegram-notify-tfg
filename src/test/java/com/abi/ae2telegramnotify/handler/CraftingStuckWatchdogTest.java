@@ -114,7 +114,7 @@ class CraftingStuckWatchdogTest {
                 true,
                 true
         );
-        assertTrue(ruOffline.contains("AE2 // STALL ALERT"));
+        assertTrue(ruOffline.contains("AE2 // ЗАВИСАНИЕ"));
         assertTrue(ruOffline.contains("Steel &lt;Ingot&gt; &amp; Dust"));
         assertTrue(ruOffline.contains("16 / 64"));
         assertTrue(ruOffline.contains("10:00"));

@@ -21,7 +21,7 @@ class TelegramMessageFormatterTest {
                 false
         );
 
-        assertTrue(msg.contains("AE2 // CRAFT DONE"));
+        assertTrue(msg.contains("AE2 // ГОТОВО"));
         assertTrue(msg.contains("<pre>"));
         assertTrue(msg.contains("&lt;Quantum &amp; Core&gt;"));
         assertTrue(msg.contains("× 64"));
@@ -59,7 +59,7 @@ class TelegramMessageFormatterTest {
         String ru = TelegramMessageFormatter.formatCancelledMessage(
                 "ru", "Steel Ingot", "32", "Abi", "Main CPU", 12_000_000_000L, null, true, true, false
         );
-        assertTrue(ru.contains("AE2 // CRAFT CANCELLED"));
+        assertTrue(ru.contains("AE2 // ОТМЕНЕНО"));
         assertTrue(ru.contains("Steel Ingot"));
         assertTrue(ru.contains("× 32"));
         assertTrue(ru.contains("00:12"));
@@ -82,7 +82,7 @@ class TelegramMessageFormatterTest {
         );
 
         String summary = TelegramMessageFormatter.formatBatchMessage("ru", entries, true, true, false);
-        assertTrue(summary.contains("AE2 // BATCH [2]"));
+        assertTrue(summary.contains("AE2 // СВОДКА [2]"));
         assertTrue(summary.contains("[OK] Steel Ingot × 64 (00:10)"));
         assertTrue(summary.contains("[--] Glass × 16 (00:03) [отмена]"));
     }
@@ -90,7 +90,7 @@ class TelegramMessageFormatterTest {
     @Test
     void formatsTestMessageInTerminalStyle() {
         String ru = TelegramMessageFormatter.formatTestMessage("ru", "AbiBok", "371887150");
-        assertTrue(ru.contains("AE2 // TEST OK"));
+        assertTrue(ru.contains("AE2 // ТЕСТ ОК"));
         assertTrue(ru.contains("AbiBok"));
         assertTrue(ru.contains("371887150"));
         assertTrue(ru.contains("ПОДКЛЮЧЕНО"));
