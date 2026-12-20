@@ -10,6 +10,7 @@ import appeng.me.cluster.implementations.CraftingCPUCluster;
 import com.abi.ae2telegramnotify.Config;
 import com.abi.ae2telegramnotify.mixin.ExecutingCraftingJobAccessor;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
+import com.abi.ae2telegramnotify.telegram.ServerRussianLocalizer;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
 import com.mojang.authlib.GameProfile;
@@ -22,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
+import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -38,6 +40,63 @@ public final class CraftingStuckWatchdog {
 
     private static final ProgressTracker TRACKER = new ProgressTracker();
 
+    // Optional AE2 fields resolved lazily via reflection holder for compatibility across AE2 15.4.x/15.5.x-uelm
+    // and to avoid loading AE2 classes during pure unit tests.
+    private static final class JobFields {
+        @Nullable
+        static final Field LINK = findField(ExecutingCraftingJob.class, "link");
+        @Nullable
+        static final Field REMAINING_AMOUNT = findField(ExecutingCraftingJob.class, "remainingAmount");
+        @Nullable
+        static final Field SUSPENDED = findField(ExecutingCraftingJob.class, "suspended");
+    }
+
+    @Nullable
+    private static Field findField(Class<?> type, String name) {
+        try {
+            Field f = type.getDeclaredField(name);
+            f.setAccessible(true);
+            return f;
+        } catch (NoSuchFieldException | SecurityException e) {
+            return null;
+        }
+    }
+
+    private static boolean isJobSuspended(ExecutingCraftingJob job) {
+        if (JobFields.SUSPENDED == null) {
+            return false;
+        }
+        try {
+            return JobFields.SUSPENDED.getBoolean(job);
+        } catch (IllegalAccessException | IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static long getRemainingAmount(ExecutingCraftingJob job) {
+        if (JobFields.REMAINING_AMOUNT == null) {
+            return 0L;
+        }
+        try {
+            return JobFields.REMAINING_AMOUNT.getLong(job);
+        } catch (IllegalAccessException | IllegalArgumentException e) {
+            return 0L;
+        }
+    }
+
+    @Nullable
+    private static CraftingLink getCraftingLink(ExecutingCraftingJob job) {
+        if (JobFields.LINK == null) {
+            return null;
+        }
+        try {
+            Object val = JobFields.LINK.get(job);
+            return val instanceof CraftingLink link ? link : null;
+        } catch (IllegalAccessException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     private CraftingStuckWatchdog() {
     }
 
@@ -51,7 +110,7 @@ public final class CraftingStuckWatchdog {
             }
             int stuckAlertMinutes = Config.STUCK_ALERT_MINUTES.get();
             ExecutingCraftingJobAccessor accessor = (ExecutingCraftingJobAccessor) (Object) job;
-            Object jobKey = resolveJobKey(job, accessor);
+            Object jobKey = resolveJobKey(job);
             if (stuckAlertMinutes <= 0) {
                 TRACKER.clear(jobKey);
                 return;
@@ -61,14 +120,14 @@ public final class CraftingStuckWatchdog {
                 return;
             }
             String botToken = Config.BOT_TOKEN.get();
-            if (accessor.ae2tg$isSuspended()) {
+            if (isJobSuspended(job)) {
                 TRACKER.clear(jobKey);
                 return;
             }
 
             ElapsedTimeTracker timeTracker = accessor.ae2tg$getTimeTracker();
             long remainingItemCount = timeTracker != null ? timeTracker.getRemainingItemCount() : 0L;
-            long remainingAmount = accessor.ae2tg$getRemainingAmount();
+            long remainingAmount = getRemainingAmount(job);
             long nowMs = System.currentTimeMillis();
 
             boolean shouldAlert = TRACKER.recordObservation(
@@ -94,8 +153,7 @@ public final class CraftingStuckWatchdog {
             return;
         }
         try {
-            ExecutingCraftingJobAccessor accessor = (ExecutingCraftingJobAccessor) (Object) job;
-            TRACKER.clear(resolveJobKey(job, accessor));
+            TRACKER.clear(resolveJobKey(job));
         } catch (Exception e) {
             LOGGER.debug("Failed to clear stuck watchdog state for job", e);
         }
@@ -175,7 +233,7 @@ public final class CraftingStuckWatchdog {
             formattedAmount = formattedRemaining + " / " + formattedAmount;
         }
 
-        String itemName = finalOutput.what().getDisplayName().getString();
+        String itemName = ServerRussianLocalizer.localize(finalOutput.what().getDisplayName(), Config.LANGUAGE.get());
         Component cpuNameComponent = cluster.getName();
         String cpuName = cpuNameComponent != null ? cpuNameComponent.getString() : null;
         String dimensionId = serverLevel.dimension().location().toString();
@@ -281,8 +339,8 @@ public final class CraftingStuckWatchdog {
         return sb.toString().trim();
     }
 
-    private static Object resolveJobKey(ExecutingCraftingJob job, ExecutingCraftingJobAccessor accessor) {
-        CraftingLink link = accessor.ae2tg$getLink();
+    private static Object resolveJobKey(ExecutingCraftingJob job) {
+        CraftingLink link = getCraftingLink(job);
         if (link != null && link.getCraftingID() != null) {
             return link.getCraftingID();
         }

@@ -4,7 +4,9 @@ import com.abi.ae2telegramnotify.command.NotifyCommands;
 import com.abi.ae2telegramnotify.handler.CraftingCompletionHandler;
 import com.abi.ae2telegramnotify.handler.CraftingStuckWatchdog;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
+import com.abi.ae2telegramnotify.telegram.ServerRussianLocalizer;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
+import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
@@ -45,11 +47,15 @@ public class Ae2TelegramNotifyMod {
         if (savedOffset > 0) {
             TelegramClient.setLastUpdateOffset(savedOffset);
         }
+        if (TelegramMessageFormatter.isRussian(Config.LANGUAGE.get())) {
+            ServerRussianLocalizer.loadAsync();
+        }
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
         CraftingCompletionHandler.shutdownBatcher();
         CraftingStuckWatchdog.clearAll();
+        ServerRussianLocalizer.clear();
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
         store.saveUpdateOffset(TelegramClient.getLastUpdateOffset());
         store.saveIfDirty();

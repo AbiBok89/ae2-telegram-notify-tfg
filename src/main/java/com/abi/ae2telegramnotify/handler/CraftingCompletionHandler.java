@@ -10,6 +10,7 @@ import com.abi.ae2telegramnotify.Config;
 import com.abi.ae2telegramnotify.mixin.ExecutingCraftingJobAccessor;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
 import com.abi.ae2telegramnotify.telegram.NotificationBatcher;
+import com.abi.ae2telegramnotify.telegram.ServerRussianLocalizer;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
 import com.mojang.authlib.GameProfile;
@@ -126,7 +127,7 @@ public final class CraftingCompletionHandler {
                 store.updateKnownName(playerUuid, playerName);
             }
 
-            String itemName = finalOutput.what().getDisplayName().getString();
+            String itemName = ServerRussianLocalizer.localize(finalOutput.what().getDisplayName(), Config.LANGUAGE.get());
             String formattedAmount = finalOutput.what().formatAmount(amount, AmountFormat.FULL);
             Component cpuNameComponent = cluster.getName();
             String cpuName = cpuNameComponent != null ? cpuNameComponent.getString() : null;
