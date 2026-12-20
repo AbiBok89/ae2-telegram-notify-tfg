@@ -440,7 +440,8 @@ public final class CraftingDashboardManager {
                 if (cpu.craftingItem() != null) {
                     String itemText = TelegramMessageFormatter.stripFormattingCodes(cpu.craftingItem());
                     if (cpu.craftingAmount() != null && !cpu.craftingAmount().isBlank()) {
-                        itemText = itemText + " × " + TelegramMessageFormatter.stripFormattingCodes(cpu.craftingAmount());
+                        // Use non-breaking space between '×' and amount so they never split across lines
+                        itemText = itemText + " ×\u00A0" + TelegramMessageFormatter.stripFormattingCodes(cpu.craftingAmount());
                     }
                     for (String line : TelegramMessageFormatter.wrapValue(itemText, 24)) {
                         table.append("     ").append(TelegramMessageFormatter.escapeHtml(line)).append('\n');
@@ -455,6 +456,10 @@ public final class CraftingDashboardManager {
             } else {
                 freeCpus.add(cpu);
             }
+        }
+
+        if (busyCount > 0 && !freeCpus.isEmpty()) {
+            table.append("──────────────────────────\n");
         }
 
         if (freeCpus.size() <= MAX_FREE_ROWS_SHOWN) {

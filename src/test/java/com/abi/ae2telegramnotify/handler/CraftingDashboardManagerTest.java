@@ -43,7 +43,7 @@ class CraftingDashboardManagerTest {
         assertTrue(ru.contains("AE2 // СТАТУС ЦП"));
         assertTrue(ru.contains("1/2 занято | Свободно: 1"));
         assertTrue(ru.contains("Main (64K · 4x)"));
-        assertTrue(ru.contains("Стальной слиток × 64"));
+        assertTrue(ru.contains("Стальной слиток ×\u00A064"));
         assertTrue(ru.contains("██████░░░░"));
         assertTrue(ru.contains("60% · 01:12"));
         assertTrue(ru.contains("#2 (16K · 2x) — свободен"));
@@ -52,6 +52,18 @@ class CraftingDashboardManagerTest {
         assertTrue(en.contains("AE2 // CPU STATUS"));
         assertTrue(en.contains("1/2 busy | Free: 1"));
         assertTrue(en.contains("— idle"));
+    }
+
+    @Test
+    void wrapsLongCraftingItemWithoutBreakingAmount() {
+        List<CraftingDashboardManager.CpuSnapshot> cpus = List.of(
+                new CraftingDashboardManager.CpuSnapshot("#1", 16384L, 1, true,
+                        "Прочный алюминиевый корпус", "10", 44, 9_000_000_000L),
+                new CraftingDashboardManager.CpuSnapshot("#2", 16384L, 1, false,
+                        null, null, 0, 0L)
+        );
+        String ru = CraftingDashboardManager.formatDashboardMessage("ru", cpus);
+        assertTrue(ru.contains("     Прочный алюминиевый\n     корпус ×\u00A010\n"));
     }
 
     @Test
