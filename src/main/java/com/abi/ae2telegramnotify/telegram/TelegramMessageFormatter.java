@@ -7,6 +7,8 @@ import java.util.regex.Pattern;
 
 public final class TelegramMessageFormatter {
     private static final Pattern MC_FORMATTING_CODES = Pattern.compile("(?i)§(?:x(?:§[0-9a-f]){6}|[0-9a-fk-or])");
+    public static final int DEFAULT_VALUE_WIDTH = 19;
+    public static final String MOBILE_DIVIDER = "-------------------------------";
 
     private TelegramMessageFormatter() {
     }
@@ -24,9 +26,10 @@ public final class TelegramMessageFormatter {
             boolean includeDimension
     ) {
         boolean isRu = isRussian(language);
-        int width = isRu ? 9 : 9;
+        int width = 9;
         StringBuilder table = new StringBuilder();
         appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
+        table.append(MOBILE_DIVIDER).append('\n');
         appendRow(table, isRu ? "Кол-во" : "Amount", width, "× " + formattedAmount);
         if (includeDuration && elapsedNanos > 0) {
             appendRow(table, isRu ? "Время" : "Time", width, formatTerminalDuration(elapsedNanos));
@@ -59,6 +62,7 @@ public final class TelegramMessageFormatter {
         int width = 9;
         StringBuilder table = new StringBuilder();
         appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
+        table.append(MOBILE_DIVIDER).append('\n');
         appendRow(table, isRu ? "Кол-во" : "Amount", width, "× " + formattedAmount);
         if (includeDuration && elapsedNanos > 0) {
             appendRow(table, isRu ? "Прошло" : "Elapsed", width, formatTerminalDuration(elapsedNanos));
@@ -142,11 +146,93 @@ public final class TelegramMessageFormatter {
     }
 
     public static void appendRow(StringBuilder sb, String label, int labelWidth, @Nullable String value) {
-        sb.append(escapeHtml(label));
+        appendRow(sb, label, labelWidth, value, DEFAULT_VALUE_WIDTH);
+    }
+
+    public static void appendRow(StringBuilder sb, String label, int labelWidth, @Nullable String value, int maxValueWidth) {
+        String cleanValue = stripFormattingCodes(value);
+        List<String> lines = wrapValue(cleanValue, maxValueWidth);
+        String firstLabel = escapeHtml(label);
+        sb.append(firstLabel);
         for (int i = label.length(); i < labelWidth; i++) {
             sb.append(' ');
         }
-        sb.append(" : ").append(escapeHtml(value)).append('\n');
+        sb.append(" : ").append(escapeHtmlNoStrip(lines.get(0))).append('\n');
+
+        if (lines.size() > 1) {
+            String indent = " ".repeat(Math.max(0, labelWidth)) + " : ";
+            for (int i = 1; i < lines.size(); i++) {
+                sb.append(indent).append(escapeHtmlNoStrip(lines.get(i))).append('\n');
+            }
+        }
+    }
+
+    public static List<String> wrapValue(@Nullable String text, int maxWidth) {
+        if (text == null || text.isEmpty()) {
+            return List.of("");
+        }
+        int limit = Math.max(8, maxWidth);
+        if (text.length() <= limit) {
+            return List.of(text);
+        }
+        List<String> result = new java.util.ArrayList<>();
+        String[] words = text.split("\\s+");
+        StringBuilder current = new StringBuilder();
+        for (String word : words) {
+            if (word.isEmpty()) {
+                continue;
+            }
+            if (current.length() == 0) {
+                if (word.length() <= limit) {
+                    current.append(word);
+                } else {
+                    int pos = 0;
+                    while (pos < word.length()) {
+                        int end = Math.min(word.length(), pos + limit);
+                        String chunk = word.substring(pos, end);
+                        if (end < word.length()) {
+                            result.add(chunk);
+                        } else {
+                            current.append(chunk);
+                        }
+                        pos = end;
+                    }
+                }
+            } else if (current.length() + 1 + word.length() <= limit) {
+                current.append(' ').append(word);
+            } else {
+                result.add(current.toString());
+                current.setLength(0);
+                if (word.length() <= limit) {
+                    current.append(word);
+                } else {
+                    int pos = 0;
+                    while (pos < word.length()) {
+                        int end = Math.min(word.length(), pos + limit);
+                        String chunk = word.substring(pos, end);
+                        if (end < word.length()) {
+                            result.add(chunk);
+                        } else {
+                            current.append(chunk);
+                        }
+                        pos = end;
+                    }
+                }
+            }
+        }
+        if (current.length() > 0) {
+            result.add(current.toString());
+        }
+        return result.isEmpty() ? List.of("") : result;
+    }
+
+    private static String escapeHtmlNoStrip(@Nullable String input) {
+        if (input == null) {
+            return "";
+        }
+        return input.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;");
     }
 
     public static String formatTerminalDuration(long elapsedNanos) {

@@ -110,7 +110,20 @@ class TelegramMessageFormatterTest {
         String msg = TelegramMessageFormatter.formatCompletionMessage(
                 "ru", "Электрический поршень (§6HV§r)", "10", "AbiBok", "§bMain§r", 10_000_000_000L, null, true, true, false);
         assertFalse(msg.contains("§"));
-        assertTrue(msg.contains("Электрический поршень (HV)"));
+        assertTrue(msg.contains("Электрический"));
+        assertTrue(msg.contains("          : поршень (HV)"));
+        assertTrue(msg.contains(TelegramMessageFormatter.MOBILE_DIVIDER));
         assertTrue(msg.contains("Main"));
+    }
+
+    @Test
+    void wrapsLongItemNameWithAlignedContinuationAndDivider() {
+        String msg = TelegramMessageFormatter.formatCompletionMessage(
+                "ru", "Прочный алюминиевый корпус", "1", "AbiBok", null, 6_000_000_000L, null, false, true, false
+        );
+        assertTrue(msg.contains("Предмет   : Прочный алюминиевый\n          : корпус\n"
+                + TelegramMessageFormatter.MOBILE_DIVIDER + "\n"));
+        assertTrue(msg.contains("Кол-во    : × 1"));
+        assertTrue(msg.contains("Время     : 00:06"));
     }
 }

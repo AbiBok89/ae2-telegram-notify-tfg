@@ -438,11 +438,13 @@ public final class CraftingDashboardManager {
                         .append(" (").append(formatStorage(cpu.storageBytes()))
                         .append(" · ").append(cpu.coProcessors()).append("x)\n");
                 if (cpu.craftingItem() != null) {
-                    table.append("     ").append(TelegramMessageFormatter.escapeHtml(cpu.craftingItem()));
+                    String itemText = TelegramMessageFormatter.stripFormattingCodes(cpu.craftingItem());
                     if (cpu.craftingAmount() != null && !cpu.craftingAmount().isBlank()) {
-                        table.append(" × ").append(TelegramMessageFormatter.escapeHtml(cpu.craftingAmount()));
+                        itemText = itemText + " × " + TelegramMessageFormatter.stripFormattingCodes(cpu.craftingAmount());
                     }
-                    table.append('\n');
+                    for (String line : TelegramMessageFormatter.wrapValue(itemText, 24)) {
+                        table.append("     ").append(TelegramMessageFormatter.escapeHtml(line)).append('\n');
+                    }
                 }
                 table.append("     ").append(renderProgressBar(cpu.progressPercent()))
                         .append(' ').append(cpu.progressPercent()).append('%');

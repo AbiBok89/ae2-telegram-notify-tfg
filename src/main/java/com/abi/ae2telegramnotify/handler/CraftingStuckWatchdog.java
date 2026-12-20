@@ -298,6 +298,7 @@ public final class CraftingStuckWatchdog {
         StringBuilder table = new StringBuilder();
 
         TelegramMessageFormatter.appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
+        table.append(TelegramMessageFormatter.MOBILE_DIVIDER).append('\n');
         TelegramMessageFormatter.appendRow(table, isRu ? "Осталось" : "Remaining", width, formattedAmount);
         if (includeDuration && stallNanos > 0) {
             TelegramMessageFormatter.appendRow(table, isRu ? "Простой" : "Stalled", width,
