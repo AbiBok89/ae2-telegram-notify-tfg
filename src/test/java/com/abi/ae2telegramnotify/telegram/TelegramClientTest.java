@@ -199,6 +199,99 @@ class TelegramClientTest {
         }
     }
 
+    @Test
+    void redactSecretsMasksBotTokenInUrlsAndErrors() {
+        String raw = "Failed calling https://api.telegram.org/bot123456:ABC_def-123/sendMessage timeout";
+        String safe = TelegramClient.redactSecrets(raw);
+        assertFalse(safe.contains("123456:ABC_def-123"));
+        assertTrue(safe.contains("/bot***/sendMessage"));
+    }
+
+    @Test
+    void sendMessageIncludesThreadIdAndRetriesOnceOn429() {
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        server.createContext("/botRETRY_TOKEN/sendMessage", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            capturedBody.set(body);
+            int attempt = attempts.incrementAndGet();
+            int code;
+            String resp;
+            if (attempt == 1) {
+                code = 429;
+                resp = "{\"ok\":false,\"error_code\":429,\"description\":\"Too Many Requests\",\"parameters\":{\"retry_after\":1}}";
+            } else {
+                code = 200;
+                resp = "{\"ok\":true,\"result\":{\"message_id\":7}}";
+            }
+            byte[] out = resp.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(code, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+
+        TelegramClient.SendResult res = TelegramClient
+                .sendMessageAsync(baseUrl, "RETRY_TOKEN", "-100123", 42, "<b>Topic</b>", 5, TelegramClient.ProxyConfig.NONE)
+                .join();
+
+        assertTrue(res.ok());
+        assertEquals(2, attempts.get());
+        JsonObject parsed = JsonParser.parseString(capturedBody.get()).getAsJsonObject();
+        assertEquals(42, parsed.get("message_thread_id").getAsInt());
+    }
+
+    @Test
+    void getBotUsernameCachesAndHandlesGetMe() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger(0);
+        server.createContext("/botME_TOKEN/getMe", exchange -> {
+            calls.incrementAndGet();
+            byte[] out = "{\"ok\":true,\"result\":{\"username\":\"my_ae2_bot\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+
+        TelegramClient.OptionalUsername first = TelegramClient
+                .getBotUsernameAsync(baseUrl, "ME_TOKEN", 5, TelegramClient.ProxyConfig.NONE)
+                .join();
+        TelegramClient.OptionalUsername second = TelegramClient
+                .getBotUsernameAsync(baseUrl, "ME_TOKEN", 5, TelegramClient.ProxyConfig.NONE)
+                .join();
+
+        assertEquals("my_ae2_bot", first.username());
+        assertEquals("my_ae2_bot", second.username());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void apiKeyModeUsesTgRouteAndSendsXApiKeyHeaderWithoutToken() {
+        AtomicReference<String> capturedKey = new AtomicReference<>();
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+
+        server.createContext("/tg/sendMessage", exchange -> {
+            capturedKey.set(exchange.getRequestHeaders().getFirst("X-API-Key"));
+            capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] out = "{\"ok\":true,\"result\":{\"message_id\":99}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+
+        TelegramClient.setApiKey("secret-worker-key");
+        try {
+            TelegramClient.SendResult res = TelegramClient
+                    .sendMessageAsync(baseUrl, "", "123456", null, "<b>Via Worker</b>", 5, TelegramClient.ProxyConfig.NONE)
+                    .join();
+            assertTrue(res.ok());
+            assertEquals("secret-worker-key", capturedKey.get());
+            JsonObject parsed = JsonParser.parseString(capturedBody.get()).getAsJsonObject();
+            assertEquals("123456", parsed.get("chat_id").getAsString());
+        } finally {
+            TelegramClient.setApiKey("");
+        }
+    }
+
     private static void handleSingleSocks5Client(
             ServerSocket socksServer,
             String expectedUser,

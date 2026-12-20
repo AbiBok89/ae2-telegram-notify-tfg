@@ -11,8 +11,10 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Collections;
@@ -85,6 +87,7 @@ public class PlayerTelegramStore {
     }
 
     public synchronized void save() {
+        Path tempPath = storagePath.resolveSibling(storagePath.getFileName().toString() + ".tmp");
         try {
             Path parent = storagePath.getParent();
             if (parent != null) {
@@ -94,10 +97,20 @@ public class PlayerTelegramStore {
             bindings.entrySet().stream()
                     .sorted(Map.Entry.comparingByKey())
                     .forEach(e -> serializable.put(e.getKey().toString(), e.getValue()));
-            Files.writeString(storagePath, GSON.toJson(serializable), StandardCharsets.UTF_8);
+
+            Files.writeString(tempPath, GSON.toJson(serializable), StandardCharsets.UTF_8);
+            try {
+                Files.move(tempPath, storagePath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempPath, storagePath, StandardCopyOption.REPLACE_EXISTING);
+            }
             dirty = false;
         } catch (IOException e) {
             LOGGER.error("Failed to save Telegram player bindings to {}", storagePath, e);
+            try {
+                Files.deleteIfExists(tempPath);
+            } catch (IOException ignored) {
+            }
         }
     }
 
@@ -108,8 +121,23 @@ public class PlayerTelegramStore {
     }
 
     public void bind(UUID playerUuid, String playerName, String chatId) {
+        bind(playerUuid, playerName, chatId, null);
+    }
+
+    public void bind(UUID playerUuid, String playerName, String chatId, @Nullable Integer threadId) {
         String trimmedChatId = chatId.trim();
-        PlayerBinding binding = new PlayerBinding(playerName, trimmedChatId, true, Instant.now().getEpochSecond());
+        Integer normalizedThreadId = (threadId != null && threadId > 0) ? threadId : null;
+        PlayerBinding existing = bindings.get(playerUuid);
+        Boolean previousOfflineOnly = existing != null ? existing.onlyWhenOffline : null;
+
+        PlayerBinding binding = new PlayerBinding(
+                playerName,
+                trimmedChatId,
+                normalizedThreadId,
+                true,
+                previousOfflineOnly,
+                Instant.now().getEpochSecond()
+        );
         bindings.put(playerUuid, binding);
         pendingLinks.remove(playerUuid);
         dirty = true;
@@ -138,6 +166,93 @@ public class PlayerTelegramStore {
         return existing.enabled;
     }
 
+    public boolean setEnabled(UUID playerUuid, boolean enabled) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null || existing.enabled == enabled) {
+            return false;
+        }
+        existing.enabled = enabled;
+        dirty = true;
+        save();
+        return true;
+    }
+
+    public long loadUpdateOffset() {
+        Path statePath = getStatePath();
+        if (!Files.exists(statePath)) {
+            return 0L;
+        }
+        try {
+            String raw = Files.readString(statePath, StandardCharsets.UTF_8).trim();
+            if (raw.isEmpty()) {
+                return 0L;
+            }
+            com.google.gson.JsonObject obj = com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
+            if (obj.has("lastUpdateOffset")) {
+                return Math.max(0L, obj.get("lastUpdateOffset").getAsLong());
+            }
+        } catch (Exception e) {
+            LOGGER.warn("Failed to load Telegram update offset from {}: {}", statePath, e.getMessage());
+        }
+        return 0L;
+    }
+
+    public synchronized void saveUpdateOffset(long offset) {
+        if (offset <= 0L) {
+            return;
+        }
+        Path statePath = getStatePath();
+        Path tempPath = statePath.resolveSibling(statePath.getFileName().toString() + ".tmp");
+        try {
+            Path parent = statePath.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            com.google.gson.JsonObject obj = new com.google.gson.JsonObject();
+            obj.addProperty("lastUpdateOffset", offset);
+            Files.writeString(tempPath, GSON.toJson(obj), StandardCharsets.UTF_8);
+            try {
+                Files.move(tempPath, statePath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempPath, statePath, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException e) {
+            LOGGER.warn("Failed to save Telegram update offset to {}: {}", statePath, e.getMessage());
+            try {
+                Files.deleteIfExists(tempPath);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private Path getStatePath() {
+        String name = storagePath.getFileName().toString();
+        if (name.endsWith("-players.json")) {
+            return storagePath.resolveSibling(name.replace("-players.json", "-state.json"));
+        }
+        return storagePath.resolveSibling("ae2telegramnotify-state.json");
+    }
+
+    public boolean toggleOnlyWhenOffline(UUID playerUuid, boolean globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null) {
+            return globalDefault;
+        }
+        boolean current = existing.onlyWhenOffline != null ? existing.onlyWhenOffline : globalDefault;
+        existing.onlyWhenOffline = !current;
+        dirty = true;
+        save();
+        return existing.onlyWhenOffline;
+    }
+
+    public boolean isEffectiveOnlyWhenOffline(UUID playerUuid, boolean globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing != null && existing.onlyWhenOffline != null) {
+            return existing.onlyWhenOffline;
+        }
+        return globalDefault;
+    }
+
     public void updateKnownName(UUID playerUuid, String playerName) {
         PlayerBinding existing = bindings.get(playerUuid);
         if (existing != null && playerName != null && !playerName.equals(existing.lastKnownName)) {
@@ -155,23 +270,33 @@ public class PlayerTelegramStore {
         return Collections.unmodifiableMap(bindings);
     }
 
+    public Optional<String> resolveChatId(UUID playerUuid, @Nullable String fallbackDefaultChatId) {
+        return resolveTarget(playerUuid, fallbackDefaultChatId, 0).map(ResolvedTarget::chatId);
+    }
+
     /**
-     * Resolves the target Telegram chat ID for a player.
+     * Resolves the target Telegram chat ID and optional forum topic thread ID for a player.
      * Returns empty if the player explicitly disabled their binding or if neither a personal binding
      * nor a fallback defaultChatId is configured.
      */
-    public Optional<String> resolveChatId(UUID playerUuid, @Nullable String fallbackDefaultChatId) {
+    public Optional<ResolvedTarget> resolveTarget(
+            UUID playerUuid,
+            @Nullable String fallbackDefaultChatId,
+            int fallbackDefaultThreadId
+    ) {
         PlayerBinding binding = bindings.get(playerUuid);
         if (binding != null) {
             if (!binding.enabled) {
                 return Optional.empty();
             }
             if (binding.chatId != null && !binding.chatId.isBlank()) {
-                return Optional.of(binding.chatId.trim());
+                Integer threadId = (binding.threadId != null && binding.threadId > 0) ? binding.threadId : null;
+                return Optional.of(new ResolvedTarget(binding.chatId.trim(), threadId));
             }
         }
         if (fallbackDefaultChatId != null && !fallbackDefaultChatId.isBlank()) {
-            return Optional.of(fallbackDefaultChatId.trim());
+            Integer threadId = fallbackDefaultThreadId > 0 ? fallbackDefaultThreadId : null;
+            return Optional.of(new ResolvedTarget(fallbackDefaultChatId.trim(), threadId));
         }
         return Optional.empty();
     }
@@ -206,17 +331,40 @@ public class PlayerTelegramStore {
     public static class PlayerBinding {
         public String lastKnownName;
         public String chatId;
+        @Nullable
+        public Integer threadId;
         public boolean enabled;
+        @Nullable
+        public Boolean onlyWhenOffline;
         public long boundAtEpochSeconds;
 
         public PlayerBinding() {
         }
 
         public PlayerBinding(String lastKnownName, String chatId, boolean enabled, long boundAtEpochSeconds) {
+            this(lastKnownName, chatId, null, enabled, null, boundAtEpochSeconds);
+        }
+
+        public PlayerBinding(
+                String lastKnownName,
+                String chatId,
+                @Nullable Integer threadId,
+                boolean enabled,
+                @Nullable Boolean onlyWhenOffline,
+                long boundAtEpochSeconds
+        ) {
             this.lastKnownName = lastKnownName;
             this.chatId = chatId;
+            this.threadId = threadId;
             this.enabled = enabled;
+            this.onlyWhenOffline = onlyWhenOffline;
             this.boundAtEpochSeconds = boundAtEpochSeconds;
+        }
+    }
+
+    public record ResolvedTarget(String chatId, @Nullable Integer threadId) {
+        public String formatDisplay() {
+            return threadId != null && threadId > 0 ? chatId + ":" + threadId : chatId;
         }
     }
 

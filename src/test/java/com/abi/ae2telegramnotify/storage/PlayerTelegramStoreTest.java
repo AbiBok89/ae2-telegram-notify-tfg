@@ -62,4 +62,49 @@ class PlayerTelegramStoreTest {
         store.bind(uuid, "Alex", "-100555444");
         assertNull(store.getValidLinkCode(uuid));
     }
+
+    @Test
+    void threadIdAndOfflineOnlyPersistAtomically() {
+        Path file = tempDir.resolve("players.json");
+        Path tmpFile = tempDir.resolve("players.json.tmp");
+        UUID uuid = UUID.randomUUID();
+
+        PlayerTelegramStore store = new PlayerTelegramStore(file);
+        store.bind(uuid, "Alex", "-1001234567890", 42);
+        assertFalse(java.nio.file.Files.exists(tmpFile));
+
+        Optional<PlayerTelegramStore.ResolvedTarget> target = store.resolveTarget(uuid, "999", 7);
+        assertTrue(target.isPresent());
+        assertEquals("-1001234567890", target.get().chatId());
+        assertEquals(42, target.get().threadId());
+        assertEquals("-1001234567890:42", target.get().formatDisplay());
+
+        // Default global false -> toggled true
+        assertFalse(store.isEffectiveOnlyWhenOffline(uuid, false));
+        assertTrue(store.toggleOnlyWhenOffline(uuid, false));
+        assertTrue(store.isEffectiveOnlyWhenOffline(uuid, false));
+
+        // Reload and verify
+        PlayerTelegramStore reloaded = new PlayerTelegramStore(file);
+        reloaded.load();
+        assertTrue(reloaded.isEffectiveOnlyWhenOffline(uuid, false));
+        Optional<PlayerTelegramStore.ResolvedTarget> reloadedTarget = reloaded.resolveTarget(uuid, "", 0);
+        assertTrue(reloadedTarget.isPresent());
+        assertEquals(42, reloadedTarget.get().threadId());
+    }
+
+    @Test
+    void updateOffsetAndSetEnabledPersist() {
+        Path file = tempDir.resolve("ae2telegramnotify-players.json");
+        UUID uuid = UUID.randomUUID();
+        PlayerTelegramStore store = new PlayerTelegramStore(file);
+
+        store.bind(uuid, "Steve", "12345");
+        assertTrue(store.setEnabled(uuid, false));
+        assertFalse(store.setEnabled(uuid, false));
+        assertFalse(store.getBinding(uuid).enabled);
+
+        store.saveUpdateOffset(98765L);
+        assertEquals(98765L, store.loadUpdateOffset());
+    }
 }

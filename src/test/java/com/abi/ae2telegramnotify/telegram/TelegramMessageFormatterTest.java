@@ -50,4 +50,37 @@ class TelegramMessageFormatterTest {
         assertTrue(msg.contains("minecraft:the_end"));
         assertFalse(msg.contains("CPU:"));
     }
+
+    @Test
+    void formatsCancelledMessagesRuAndEn() {
+        String ru = TelegramMessageFormatter.formatCancelledMessage(
+                "ru", "Steel Ingot", "32", "Abi", "Main CPU", 12_000_000_000L, null, true, true, false
+        );
+        assertTrue(ru.contains("Заказ AE2 отменён"));
+        assertTrue(ru.contains("Steel Ingot × 32"));
+        assertTrue(ru.contains("12 сек."));
+
+        String en = TelegramMessageFormatter.formatCancelledMessage(
+                "en", "Steel Ingot", "32", "Abi", null, 5_000_000_000L, "minecraft:overworld", false, true, true
+        );
+        assertTrue(en.contains("AE2 Crafting Order Cancelled"));
+        assertTrue(en.contains("Elapsed:"));
+        assertTrue(en.contains("minecraft:overworld"));
+    }
+
+    @Test
+    void formatsBatchSummaryForMultipleOrders() {
+        java.util.List<NotificationBatcher.BatchEntry> entries = java.util.List.of(
+                new NotificationBatcher.BatchEntry(java.util.UUID.randomUUID(), "Abi", true, false,
+                        "Steel Ingot", "64", "CPU-1", 10_000_000_000L, null),
+                new NotificationBatcher.BatchEntry(java.util.UUID.randomUUID(), "Abi", true, true,
+                        "Glass", "16", "CPU-2", 3_000_000_000L, null)
+        );
+
+        String summary = TelegramMessageFormatter.formatBatchMessage("ru", entries, true, true, false);
+        assertTrue(summary.contains("Сводка заказов AE2: 2"));
+        assertTrue(summary.contains("Steel Ingot"));
+        assertTrue(summary.contains("Glass"));
+        assertTrue(summary.contains("⚠️"));
+    }
 }

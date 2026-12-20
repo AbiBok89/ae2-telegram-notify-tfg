@@ -12,11 +12,16 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
+import javax.annotation.Nullable;
 import java.util.Optional;
+import java.util.UUID;
 
 public final class NotifyCommands {
 
@@ -36,6 +41,8 @@ public final class NotifyCommands {
                         .executes(NotifyCommands::unbindSelf))
                 .then(Commands.literal("toggle")
                         .executes(NotifyCommands::toggleSelf))
+                .then(Commands.literal("offlineonly")
+                        .executes(NotifyCommands::toggleOfflineOnly))
                 .then(Commands.literal("status")
                         .executes(NotifyCommands::statusSelf))
                 .then(Commands.literal("test")
@@ -49,6 +56,9 @@ public final class NotifyCommands {
                         .then(Commands.literal("unbind")
                                 .then(Commands.argument("player", EntityArgument.player())
                                         .executes(NotifyCommands::adminUnbind)))
+                        .then(Commands.literal("test")
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(NotifyCommands::adminTest)))
                         .then(Commands.literal("status")
                                 .executes(NotifyCommands::adminStatus)))
         );
@@ -56,61 +66,143 @@ public final class NotifyCommands {
 
     private static int bindSelf(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
-        String chatId = StringArgumentType.getString(ctx, "chat_id").trim();
-        if (!isValidChatId(chatId)) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "Некорректный chat_id. Пример: 123456789 или -1001234567890.")
-                    .withStyle(ChatFormatting.RED));
+        String raw = StringArgumentType.getString(ctx, "chat_id").trim();
+        ParsedTarget parsed = parseChatTarget(raw);
+        if (parsed == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Некорректный chat_id. Пример: 123456789, -1001234567890 или -1001234567890:42 (для топика).",
+                    "Invalid chat_id. Example: 123456789, -1001234567890, or -1001234567890:42 (for forum topic)."
+            )).withStyle(ChatFormatting.RED));
             return 0;
         }
 
-        PlayerTelegramStore.getInstance().bind(player.getUUID(), player.getGameProfile().getName(), chatId);
-        ctx.getSource().sendSuccess(() -> Component.literal(
-                "Telegram привязан к chat_id: " + chatId + ". Проверьте отправку командой /aenotify test")
-                .withStyle(ChatFormatting.GREEN), false);
+        PlayerTelegramStore.getInstance().bind(
+                player.getUUID(),
+                player.getGameProfile().getName(),
+                parsed.chatId(),
+                parsed.threadId()
+        );
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Telegram привязан к " + parsed.formatDisplay() + ". Проверьте отправку командой /aenotify test",
+                "Telegram linked to " + parsed.formatDisplay() + ". Test it with /aenotify test"
+        )).withStyle(ChatFormatting.GREEN), false);
         return 1;
     }
 
     private static int startLink(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
-        String botToken = Config.BOT_TOKEN.get();
-        if (botToken == null || botToken.isBlank()) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "Бот ещё не настроен на сервере (botToken пуст в конфиге ae2telegramnotify-common.toml).")
-                    .withStyle(ChatFormatting.RED));
+        Config.syncApiKey();
+        if (!Config.isBotConfigured()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Бот ещё не настроен на сервере (укажите botToken или apiKey в конфиге ae2telegramnotify-common.toml).",
+                    "Bot is not configured on the server yet (set botToken or apiKey in ae2telegramnotify-common.toml)."
+            )).withStyle(ChatFormatting.RED));
             return 0;
         }
+        String botToken = Config.BOT_TOKEN.get();
 
-        String code = PlayerTelegramStore.getInstance().createLinkCode(player.getUUID());
-        ctx.getSource().sendSuccess(() -> Component.literal(
-                "Код привязки: " + code + " (действует 5 минут).\n"
-                        + "1) Откройте вашего Telegram-бота и отправьте ему: " + code + " (или /start " + code + ")\n"
-                        + "2) Затем выполните в игре: /aenotify verify")
-                .withStyle(ChatFormatting.AQUA), false);
+        UUID playerUuid = player.getUUID();
+        String code = PlayerTelegramStore.getInstance().createLinkCode(playerUuid);
+        String configuredUsername = normalizeBotUsername(Config.BOT_USERNAME.get());
+
+        sendLinkMessage(player, code, configuredUsername);
+
+        if (configuredUsername == null) {
+            MinecraftServer server = ctx.getSource().getServer();
+            TelegramClient.getBotUsernameAsync(
+                    Config.API_BASE_URL.get(),
+                    botToken,
+                    Config.REQUEST_TIMEOUT_SECONDS.get(),
+                    Config.proxyConfig()
+            ).thenAccept(res -> {
+                if (res.username() != null && !res.username().isBlank()) {
+                    String botName = res.username();
+                    server.execute(() -> {
+                        ServerPlayer online = server.getPlayerList().getPlayer(playerUuid);
+                        if (online != null) {
+                            online.sendSystemMessage(buildDeepLinkComponent(botName, code));
+                        }
+                    });
+                }
+            });
+        }
         return 1;
+    }
+
+    private static void sendLinkMessage(ServerPlayer player, String code, @Nullable String botUsername) {
+        MutableComponent codeComponent = Component.literal(code)
+                .withStyle(style -> style
+                        .withColor(ChatFormatting.YELLOW)
+                        .withBold(true)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, code))
+                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                                Component.literal(tr("Нажмите, чтобы скопировать код", "Click to copy code")))));
+
+        MutableComponent verifyComponent = Component.literal("/aenotify verify")
+                .withStyle(style -> style
+                        .withColor(ChatFormatting.GREEN)
+                        .withUnderlined(true)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/aenotify verify"))
+                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                                Component.literal(tr("Нажмите, чтобы проверить привязку", "Click to verify link")))));
+
+        MutableComponent msg = Component.literal(tr("Код привязки: ", "Link code: "))
+                .withStyle(ChatFormatting.AQUA)
+                .append(codeComponent)
+                .append(Component.literal(tr(" (действует 5 минут).\n", " (valid for 5 minutes).\n")).withStyle(ChatFormatting.AQUA))
+                .append(Component.literal(tr(
+                        "1) Откройте бота и отправьте ему код (или /start " + code + ")\n2) Затем выполните: ",
+                        "1) Open the bot and send it the code (or /start " + code + ")\n2) Then run: "
+                )).withStyle(ChatFormatting.AQUA))
+                .append(verifyComponent);
+
+        player.sendSystemMessage(msg);
+
+        if (botUsername != null) {
+            player.sendSystemMessage(buildDeepLinkComponent(botUsername, code));
+        }
+    }
+
+    private static Component buildDeepLinkComponent(String botUsername, String code) {
+        String url = "https://t.me/" + botUsername + "?start=" + code;
+        return Component.literal(tr("🔗 Открыть бота в Telegram: ", "🔗 Open bot in Telegram: "))
+                .withStyle(ChatFormatting.AQUA)
+                .append(Component.literal(url).withStyle(style -> style
+                        .withColor(ChatFormatting.GOLD)
+                        .withUnderlined(true)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url))
+                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                                Component.literal(tr("Открыть ссылку в браузере/Telegram", "Open link in browser/Telegram"))))));
     }
 
     private static int verifyLink(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
+        UUID playerUuid = player.getUUID();
+        String playerName = player.getGameProfile().getName();
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
-        PlayerTelegramStore.PendingLink pending = store.getValidLinkCode(player.getUUID());
+        PlayerTelegramStore.PendingLink pending = store.getValidLinkCode(playerUuid);
         if (pending == null) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "Нет активного кода привязки. Сначала выполните /aenotify link")
-                    .withStyle(ChatFormatting.RED));
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Нет активного кода привязки. Сначала выполните /aenotify link",
+                    "No active link code. Run /aenotify link first."
+            )).withStyle(ChatFormatting.RED));
             return 0;
         }
 
+        Config.syncApiKey();
+        if (!Config.isBotConfigured()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Ни botToken, ни apiKey не указаны в конфиге сервера.",
+                    "Neither botToken nor apiKey is configured on the server."
+            )).withStyle(ChatFormatting.RED));
+            return 0;
+        }
         String botToken = Config.BOT_TOKEN.get();
-        if (botToken == null || botToken.isBlank()) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "botToken не указан в конфиге сервера.")
-                    .withStyle(ChatFormatting.RED));
-            return 0;
-        }
 
-        ctx.getSource().sendSuccess(() -> Component.literal("Проверяем сообщения у Telegram-бота...")
-                .withStyle(ChatFormatting.GRAY), false);
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Проверяем сообщения у Telegram-бота...",
+                "Checking messages in Telegram bot..."
+        )).withStyle(ChatFormatting.GRAY), false);
 
         MinecraftServer server = ctx.getSource().getServer();
         String apiBaseUrl = Config.API_BASE_URL.get();
@@ -120,34 +212,45 @@ public final class NotifyCommands {
 
         TelegramClient.findChatByLinkCodeAsync(apiBaseUrl, botToken, pending.code(), timeout, proxyConfig)
                 .thenAccept(pollResult -> server.execute(() -> {
+                    store.saveUpdateOffset(TelegramClient.getLastUpdateOffset());
+                    ServerPlayer online = server.getPlayerList().getPlayer(playerUuid);
                     if (pollResult.error() != null) {
-                        player.sendSystemMessage(Component.literal(
-                                "Ошибка Telegram API: " + pollResult.error())
-                                .withStyle(ChatFormatting.RED));
+                        if (online != null) {
+                            online.sendSystemMessage(Component.literal(tr(
+                                    "Ошибка Telegram API: " + TelegramClient.redactSecrets(pollResult.error()),
+                                    "Telegram API error: " + TelegramClient.redactSecrets(pollResult.error())
+                            )).withStyle(ChatFormatting.RED));
+                        }
                         return;
                     }
                     if (!pollResult.found() || pollResult.chatId() == null) {
-                        player.sendSystemMessage(Component.literal(
-                                "Сообщение с кодом " + pending.code() + " пока не найдено. "
-                                        + "Убедитесь, что отправили его боту, и повторите /aenotify verify")
-                                .withStyle(ChatFormatting.YELLOW));
+                        if (online != null) {
+                            online.sendSystemMessage(Component.literal(tr(
+                                    "Сообщение с кодом " + pending.code() + " пока не найдено. "
+                                            + "Убедитесь, что отправили его боту, и повторите /aenotify verify",
+                                    "Message with code " + pending.code() + " was not found yet. "
+                                            + "Make sure you sent it to the bot and retry /aenotify verify"
+                            )).withStyle(ChatFormatting.YELLOW));
+                        }
                         return;
                     }
 
                     String chatId = pollResult.chatId();
-                    String playerName = player.getGameProfile().getName();
-                    store.bind(player.getUUID(), playerName, chatId);
+                    store.bind(playerUuid, playerName, chatId);
 
-                    player.sendSystemMessage(Component.literal(
-                            "Telegram успешно привязан! (" + pollResult.telegramLabel() + ", chat_id: " + chatId + ")")
-                            .withStyle(ChatFormatting.GREEN));
+                    if (online != null) {
+                        online.sendSystemMessage(Component.literal(tr(
+                                "Telegram успешно привязан! (" + pollResult.telegramLabel() + ", chat_id: " + chatId + ")",
+                                "Telegram linked successfully! (" + pollResult.telegramLabel() + ", chat_id: " + chatId + ")"
+                        )).withStyle(ChatFormatting.GREEN));
+                    }
 
                     String confirmMsg = TelegramMessageFormatter.isRussian(language)
                             ? "✅ Аккаунт Minecraft <b>" + TelegramMessageFormatter.escapeHtml(playerName)
                             + "</b> успешно привязан к этому чату!"
                             : "✅ Minecraft account <b>" + TelegramMessageFormatter.escapeHtml(playerName)
                             + "</b> has been linked to this chat!";
-                    TelegramClient.sendMessageAsync(apiBaseUrl, botToken, chatId, confirmMsg, timeout, proxyConfig);
+                    TelegramClient.sendMessageAsync(apiBaseUrl, botToken, chatId, null, confirmMsg, timeout, proxyConfig);
                 }));
         return 1;
     }
@@ -156,12 +259,16 @@ public final class NotifyCommands {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         boolean removed = PlayerTelegramStore.getInstance().unbind(player.getUUID());
         if (removed) {
-            ctx.getSource().sendSuccess(() -> Component.literal("Привязка Telegram удалена.")
-                    .withStyle(ChatFormatting.GREEN), false);
+            ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                    "Привязка Telegram удалена.",
+                    "Telegram link removed."
+            )).withStyle(ChatFormatting.GREEN), false);
             return 1;
         }
-        ctx.getSource().sendFailure(Component.literal("У вас нет привязанного Telegram.")
-                .withStyle(ChatFormatting.YELLOW));
+        ctx.getSource().sendFailure(Component.literal(tr(
+                "У вас нет привязанного Telegram.",
+                "You do not have a linked Telegram chat."
+        )).withStyle(ChatFormatting.YELLOW));
         return 0;
     }
 
@@ -169,15 +276,37 @@ public final class NotifyCommands {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
         if (store.getBinding(player.getUUID()) == null) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.")
-                    .withStyle(ChatFormatting.YELLOW));
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
             return 0;
         }
         boolean nowEnabled = store.toggleEnabled(player.getUUID());
         ctx.getSource().sendSuccess(() -> Component.literal(
-                nowEnabled ? "Уведомления Telegram включены." : "Уведомления Telegram поставлены на паузу.")
-                .withStyle(nowEnabled ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
+                nowEnabled
+                        ? tr("Уведомления Telegram включены.", "Telegram notifications enabled.")
+                        : tr("Уведомления Telegram поставлены на паузу.", "Telegram notifications paused.")
+        ).withStyle(nowEnabled ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
+        return 1;
+    }
+
+    private static int toggleOfflineOnly(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        if (store.getBinding(player.getUUID()) == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        boolean nowOfflineOnly = store.toggleOnlyWhenOffline(player.getUUID(), Config.ONLY_WHEN_PLAYER_OFFLINE.get());
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                nowOfflineOnly
+                        ? tr("Режим уведомлений: только когда вы оффлайн.", "Notification mode: offline only.")
+                        : tr("Режим уведомлений: всегда (онлайн и оффлайн).", "Notification mode: always (online & offline).")
+        ).withStyle(ChatFormatting.AQUA), false);
         return 1;
     }
 
@@ -186,20 +315,35 @@ public final class NotifyCommands {
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
         PlayerTelegramStore.PlayerBinding binding = store.getBinding(player.getUUID());
 
-        boolean botConfigured = Config.BOT_TOKEN.get() != null && !Config.BOT_TOKEN.get().isBlank();
+        boolean botConfigured = Config.isBotConfigured();
         String defaultChat = Config.DEFAULT_CHAT_ID.get();
+        boolean offlineOnly = store.isEffectiveOnlyWhenOffline(player.getUUID(), Config.ONLY_WHEN_PLAYER_OFFLINE.get());
 
         StringBuilder msg = new StringBuilder();
         msg.append("=== AE2 Telegram Notify ===\n");
-        msg.append("Мод включён: ").append(Config.ENABLED.get() ? "да" : "нет").append("\n");
-        msg.append("Бот настроен: ").append(botConfigured ? "да" : "нет (укажите botToken в конфиге)").append("\n");
+        msg.append(tr("Мод включён: ", "Mod enabled: "))
+                .append(Config.ENABLED.get() ? tr("да", "yes") : tr("нет", "no")).append("\n");
+        msg.append(tr("Бот настроен: ", "Bot configured: "))
+                .append(botConfigured ? tr("да", "yes") : tr("нет (укажите botToken или apiKey в конфиге)", "no (set botToken or apiKey in config)")).append("\n");
         if (binding != null) {
-            msg.append("Ваш chat_id: ").append(binding.chatId).append("\n");
-            msg.append("Ваши уведомления: ").append(binding.enabled ? "включены" : "на паузе");
+            String targetDisplay = binding.threadId != null && binding.threadId > 0
+                    ? binding.chatId + ":" + binding.threadId
+                    : binding.chatId;
+            msg.append(tr("Ваш chat_id: ", "Your chat_id: ")).append(targetDisplay).append("\n");
+            msg.append(tr("Ваши уведомления: ", "Your notifications: "))
+                    .append(binding.enabled ? tr("включены", "enabled") : tr("на паузе", "paused")).append("\n");
+            msg.append(tr("Только оффлайн: ", "Offline only: "))
+                    .append(offlineOnly ? tr("да", "yes") : tr("нет", "no"));
         } else if (defaultChat != null && !defaultChat.isBlank()) {
-            msg.append("Персональный chat_id не задан (используется общий defaultChatId: ").append(defaultChat).append(")");
+            msg.append(tr(
+                    "Персональный chat_id не задан (используется общий чат сервера).",
+                    "Personal chat_id not set (using server default chat)."
+            ));
         } else {
-            msg.append("Telegram не привязан. Используйте /aenotify link или /aenotify bind <chat_id>");
+            msg.append(tr(
+                    "Telegram не привязан. Используйте /aenotify link или /aenotify bind <chat_id>",
+                    "Telegram is not linked. Use /aenotify link or /aenotify bind <chat_id>"
+            ));
         }
 
         ctx.getSource().sendSuccess(() -> Component.literal(msg.toString()).withStyle(ChatFormatting.AQUA), false);
@@ -208,47 +352,60 @@ public final class NotifyCommands {
 
     private static int testSelf(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
+        UUID playerUuid = player.getUUID();
+        Config.syncApiKey();
+        if (!Config.isBotConfigured()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Ни botToken, ни apiKey не указаны в конфиге config/ae2telegramnotify-common.toml",
+                    "Neither botToken nor apiKey is set in config/ae2telegramnotify-common.toml"
+            )).withStyle(ChatFormatting.RED));
+            return 0;
+        }
         String botToken = Config.BOT_TOKEN.get();
-        if (botToken == null || botToken.isBlank()) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "botToken не указан в конфиге config/ae2telegramnotify-common.toml")
-                    .withStyle(ChatFormatting.RED));
+
+        Optional<PlayerTelegramStore.ResolvedTarget> targetOpt = PlayerTelegramStore.getInstance()
+                .resolveTarget(playerUuid, Config.DEFAULT_CHAT_ID.get(), Config.DEFAULT_THREAD_ID.get());
+        if (targetOpt.isEmpty()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Не найден chat_id (привяжите через /aenotify link или /aenotify bind <chat_id>, либо снимите паузу /aenotify toggle).",
+                    "No chat_id found (link via /aenotify link or /aenotify bind <chat_id>, or resume with /aenotify toggle)."
+            )).withStyle(ChatFormatting.RED));
             return 0;
         }
 
-        Optional<String> chatIdOpt = PlayerTelegramStore.getInstance()
-                .resolveChatId(player.getUUID(), Config.DEFAULT_CHAT_ID.get());
-        if (chatIdOpt.isEmpty()) {
-            ctx.getSource().sendFailure(Component.literal(
-                    "Не найден chat_id (привяжите через /aenotify link или /aenotify bind <chat_id>, либо снимите паузу /aenotify toggle).")
-                    .withStyle(ChatFormatting.RED));
-            return 0;
-        }
-
-        String chatId = chatIdOpt.get();
+        PlayerTelegramStore.ResolvedTarget target = targetOpt.get();
         String playerName = player.getGameProfile().getName();
-        String text = TelegramMessageFormatter.formatTestMessage(Config.LANGUAGE.get(), playerName, chatId);
+        String text = TelegramMessageFormatter.formatTestMessage(Config.LANGUAGE.get(), playerName, target.formatDisplay());
         MinecraftServer server = ctx.getSource().getServer();
 
-        ctx.getSource().sendSuccess(() -> Component.literal("Отправка тестового сообщения в Telegram...")
-                .withStyle(ChatFormatting.GRAY), false);
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Отправка тестового сообщения в Telegram...",
+                "Sending test message to Telegram..."
+        )).withStyle(ChatFormatting.GRAY), false);
 
         TelegramClient.sendMessageAsync(
                 Config.API_BASE_URL.get(),
                 botToken,
-                chatId,
+                target.chatId(),
+                target.threadId(),
                 text,
                 Config.REQUEST_TIMEOUT_SECONDS.get(),
                 Config.proxyConfig()
         ).thenAccept(result -> server.execute(() -> {
+            ServerPlayer online = server.getPlayerList().getPlayer(playerUuid);
+            if (online == null) {
+                return;
+            }
             if (result.ok()) {
-                player.sendSystemMessage(Component.literal(
-                        "Тестовое уведомление отправлено в Telegram (chat_id: " + chatId + ")!")
-                        .withStyle(ChatFormatting.GREEN));
+                online.sendSystemMessage(Component.literal(tr(
+                        "Тестовое уведомление отправлено в Telegram (" + target.formatDisplay() + ")!",
+                        "Test notification sent to Telegram (" + target.formatDisplay() + ")!"
+                )).withStyle(ChatFormatting.GREEN));
             } else {
-                player.sendSystemMessage(Component.literal(
-                        "Ошибка отправки в Telegram: " + result.error())
-                        .withStyle(ChatFormatting.RED));
+                online.sendSystemMessage(Component.literal(tr(
+                        "Ошибка отправки в Telegram: " + TelegramClient.redactSecrets(result.error()),
+                        "Failed to send Telegram message: " + TelegramClient.redactSecrets(result.error())
+                )).withStyle(ChatFormatting.RED));
             }
         }));
         return 1;
@@ -256,15 +413,25 @@ public final class NotifyCommands {
 
     private static int adminBind(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-        String chatId = StringArgumentType.getString(ctx, "chat_id").trim();
-        if (!isValidChatId(chatId)) {
-            ctx.getSource().sendFailure(Component.literal("Некорректный chat_id.").withStyle(ChatFormatting.RED));
+        String raw = StringArgumentType.getString(ctx, "chat_id").trim();
+        ParsedTarget parsed = parseChatTarget(raw);
+        if (parsed == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Некорректный chat_id.",
+                    "Invalid chat_id."
+            )).withStyle(ChatFormatting.RED));
             return 0;
         }
-        PlayerTelegramStore.getInstance().bind(target.getUUID(), target.getGameProfile().getName(), chatId);
-        ctx.getSource().sendSuccess(() -> Component.literal(
-                "Привязан игрок " + target.getGameProfile().getName() + " -> chat_id " + chatId)
-                .withStyle(ChatFormatting.GREEN), true);
+        PlayerTelegramStore.getInstance().bind(
+                target.getUUID(),
+                target.getGameProfile().getName(),
+                parsed.chatId(),
+                parsed.threadId()
+        );
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Привязан игрок " + target.getGameProfile().getName() + " -> " + parsed.formatDisplay(),
+                "Linked player " + target.getGameProfile().getName() + " -> " + parsed.formatDisplay()
+        )).withStyle(ChatFormatting.GREEN), true);
         return 1;
     }
 
@@ -272,25 +439,137 @@ public final class NotifyCommands {
         ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
         boolean removed = PlayerTelegramStore.getInstance().unbind(target.getUUID());
         if (removed) {
-            ctx.getSource().sendSuccess(() -> Component.literal(
-                    "Отвязан игрок " + target.getGameProfile().getName())
-                    .withStyle(ChatFormatting.GREEN), true);
+            ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                    "Отвязан игрок " + target.getGameProfile().getName(),
+                    "Unlinked player " + target.getGameProfile().getName()
+            )).withStyle(ChatFormatting.GREEN), true);
             return 1;
         }
-        ctx.getSource().sendFailure(Component.literal("У игрока нет привязки.").withStyle(ChatFormatting.YELLOW));
+        ctx.getSource().sendFailure(Component.literal(tr(
+                "У игрока нет привязки.",
+                "Player has no Telegram binding."
+        )).withStyle(ChatFormatting.YELLOW));
         return 0;
+    }
+
+    private static int adminTest(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer targetPlayer = EntityArgument.getPlayer(ctx, "player");
+        Config.syncApiKey();
+        if (!Config.isBotConfigured()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Ни botToken, ни apiKey не указаны в конфиге config/ae2telegramnotify-common.toml",
+                    "Neither botToken nor apiKey is set in config/ae2telegramnotify-common.toml"
+            )).withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        String botToken = Config.BOT_TOKEN.get();
+
+        Optional<PlayerTelegramStore.ResolvedTarget> targetOpt = PlayerTelegramStore.getInstance()
+                .resolveTarget(targetPlayer.getUUID(), Config.DEFAULT_CHAT_ID.get(), Config.DEFAULT_THREAD_ID.get());
+        if (targetOpt.isEmpty()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "У игрока " + targetPlayer.getGameProfile().getName() + " не найден активный chat_id.",
+                    "No active chat_id found for player " + targetPlayer.getGameProfile().getName() + "."
+            )).withStyle(ChatFormatting.RED));
+            return 0;
+        }
+
+        PlayerTelegramStore.ResolvedTarget target = targetOpt.get();
+        String targetName = targetPlayer.getGameProfile().getName();
+        String text = TelegramMessageFormatter.formatTestMessage(Config.LANGUAGE.get(), targetName, target.formatDisplay());
+        CommandSourceStack source = ctx.getSource();
+        MinecraftServer server = source.getServer();
+
+        TelegramClient.sendMessageAsync(
+                Config.API_BASE_URL.get(),
+                botToken,
+                target.chatId(),
+                target.threadId(),
+                text,
+                Config.REQUEST_TIMEOUT_SECONDS.get(),
+                Config.proxyConfig(),
+                Config.DISABLE_NOTIFICATION.get()
+        ).thenAccept(result -> server.execute(() -> {
+            if (result.ok()) {
+                source.sendSuccess(() -> Component.literal(tr(
+                        "Тест отправлен для " + targetName + " (" + target.formatDisplay() + ").",
+                        "Test sent for " + targetName + " (" + target.formatDisplay() + ")."
+                )).withStyle(ChatFormatting.GREEN), false);
+            } else {
+                source.sendFailure(Component.literal(tr(
+                        "Ошибка отправки для " + targetName + ": " + TelegramClient.redactSecrets(result.error()),
+                        "Failed to send for " + targetName + ": " + TelegramClient.redactSecrets(result.error())
+                )).withStyle(ChatFormatting.RED));
+            }
+        }));
+        return 1;
     }
 
     private static int adminStatus(CommandContext<CommandSourceStack> ctx) {
         int count = PlayerTelegramStore.getInstance().getAllBindings().size();
-        boolean hasToken = Config.BOT_TOKEN.get() != null && !Config.BOT_TOKEN.get().isBlank();
+        boolean hasToken = Config.isBotConfigured();
+        String mode = Config.API_KEY.get() != null && !Config.API_KEY.get().isBlank() ? "worker-apiKey" : "botToken";
+        String defaultChat = Config.DEFAULT_CHAT_ID.get();
         ctx.getSource().sendSuccess(() -> Component.literal(
                 "AE2 Telegram Notify | enabled=" + Config.ENABLED.get()
                         + " | botConfigured=" + hasToken
+                        + " | mode=" + mode
+                        + " | defaultChat=" + (defaultChat != null && !defaultChat.isBlank() ? defaultChat : "none")
+                        + " | defaultThread=" + Config.DEFAULT_THREAD_ID.get()
+                        + " | notifyOnCancel=" + Config.NOTIFY_ON_CANCEL.get()
+                        + " | stuckAlertMin=" + Config.STUCK_ALERT_MINUTES.get()
+                        + " | retryQueue=" + TelegramClient.getPendingRetryCount()
                         + " | proxy=" + Config.proxyConfig().describe()
                         + " | boundPlayers=" + count)
                 .withStyle(ChatFormatting.AQUA), false);
         return 1;
+    }
+
+    private static String tr(String ru, String en) {
+        return TelegramMessageFormatter.isRussian(Config.LANGUAGE.get()) ? ru : en;
+    }
+
+    @Nullable
+    private static String normalizeBotUsername(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("@")) {
+            trimmed = trimmed.substring(1);
+        }
+        return trimmed.isBlank() ? null : trimmed;
+    }
+
+    @Nullable
+    static ParsedTarget parseChatTarget(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        String chatPart = trimmed;
+        Integer threadId = null;
+
+        if (!trimmed.startsWith("@")) {
+            int colonIdx = trimmed.indexOf(':');
+            if (colonIdx >= 0) {
+                chatPart = trimmed.substring(0, colonIdx).trim();
+                String threadPart = trimmed.substring(colonIdx + 1).trim();
+                if (!threadPart.matches("\\d{1,10}")) {
+                    return null;
+                }
+                int parsedThread = Integer.parseInt(threadPart);
+                if (parsedThread <= 0) {
+                    return null;
+                }
+                threadId = parsedThread;
+            }
+        }
+
+        if (!isValidChatId(chatPart)) {
+            return null;
+        }
+        return new ParsedTarget(chatPart, threadId);
     }
 
     private static boolean isValidChatId(String chatId) {
@@ -301,5 +580,11 @@ public final class NotifyCommands {
             return true;
         }
         return chatId.matches("-?\\d{1,20}");
+    }
+
+    record ParsedTarget(String chatId, @Nullable Integer threadId) {
+        String formatDisplay() {
+            return threadId != null && threadId > 0 ? chatId + ":" + threadId : chatId;
+        }
     }
 }

@@ -3,12 +3,17 @@ package com.abi.ae2telegramnotify;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import net.minecraftforge.common.ForgeConfigSpec;
 
+import java.util.List;
+
 public final class Config {
     private static final ForgeConfigSpec.Builder BUILDER = new ForgeConfigSpec.Builder();
 
     public static final ForgeConfigSpec.BooleanValue ENABLED;
     public static final ForgeConfigSpec.ConfigValue<String> BOT_TOKEN;
+    public static final ForgeConfigSpec.ConfigValue<String> API_KEY;
     public static final ForgeConfigSpec.ConfigValue<String> DEFAULT_CHAT_ID;
+    public static final ForgeConfigSpec.IntValue DEFAULT_THREAD_ID;
+    public static final ForgeConfigSpec.ConfigValue<String> BOT_USERNAME;
     public static final ForgeConfigSpec.ConfigValue<String> API_BASE_URL;
     public static final ForgeConfigSpec.IntValue REQUEST_TIMEOUT_SECONDS;
     public static final ForgeConfigSpec.ConfigValue<String> PROXY_TYPE;
@@ -18,9 +23,15 @@ public final class Config {
     public static final ForgeConfigSpec.ConfigValue<String> PROXY_PASSWORD;
 
     public static final ForgeConfigSpec.BooleanValue ONLY_WHEN_PLAYER_OFFLINE;
+    public static final ForgeConfigSpec.BooleanValue NOTIFY_ON_CANCEL;
+    public static final ForgeConfigSpec.IntValue STUCK_ALERT_MINUTES;
+    public static final ForgeConfigSpec.BooleanValue DISABLE_NOTIFICATION;
+    public static final ForgeConfigSpec.IntValue BATCH_WINDOW_SECONDS;
     public static final ForgeConfigSpec.BooleanValue IGNORE_FAKE_PLAYERS;
     public static final ForgeConfigSpec.IntValue MIN_ELAPSED_SECONDS;
     public static final ForgeConfigSpec.LongValue MIN_AMOUNT;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ITEM_BLACKLIST;
+    public static final ForgeConfigSpec.ConfigValue<List<? extends String>> ITEM_WHITELIST;
     public static final ForgeConfigSpec.ConfigValue<String> LANGUAGE;
     public static final ForgeConfigSpec.BooleanValue INCLUDE_CPU_NAME;
     public static final ForgeConfigSpec.BooleanValue INCLUDE_DURATION;
@@ -36,16 +47,28 @@ public final class Config {
                 .define("enabled", true);
 
         BOT_TOKEN = BUILDER
-                .comment("Telegram Bot API token from @BotFather (e.g. 123456789:ABCdef...).")
+                .comment("Telegram Bot API token from @BotFather (e.g. 123456789:ABCdef...). Leave empty if using Cloudflare Worker mode with apiKey.")
                 .define("botToken", "");
+
+        API_KEY = BUILDER
+                .comment("Optional shared API key for Cloudflare Worker proxy mode (sends X-API-Key header to /tg/<method>; keeps BOT_TOKEN exclusively in Cloudflare Secrets).")
+                .define("apiKey", "");
 
         DEFAULT_CHAT_ID = BUILDER
                 .comment("Optional fallback Telegram chat_id used when a player has not bound their own chat_id via /aenotify.")
                 .define("defaultChatId", "");
 
+        DEFAULT_THREAD_ID = BUILDER
+                .comment("Optional Telegram forum topic ID (message_thread_id) for defaultChatId. 0 = disabled.")
+                .defineInRange("defaultThreadId", 0, 0, Integer.MAX_VALUE);
+
+        BOT_USERNAME = BUILDER
+                .comment("Optional bot username without '@' (used to build clickable t.me deep links in /aenotify link). Leave empty to auto-detect via getMe.")
+                .define("botUsername", "");
+
         API_BASE_URL = BUILDER
                 .comment("Base URL for Telegram Bot API. Change only if you use a custom Bot API server or reverse proxy.")
-                .define("apiBaseUrl", "https://api.telegram.org");
+                .define("apiBaseUrl", "https://ae2telegramnotify.abibok89.workers.dev");
 
         REQUEST_TIMEOUT_SECONDS = BUILDER
                 .comment("HTTP timeout in seconds for Telegram API requests.")
@@ -76,8 +99,24 @@ public final class Config {
         BUILDER.push("notifications");
 
         ONLY_WHEN_PLAYER_OFFLINE = BUILDER
-                .comment("If true, send Telegram notifications only when the ordering player is currently offline.")
+                .comment("If true, send Telegram notifications only when the ordering player is currently offline (can be overridden per player via /aenotify offlineonly).")
                 .define("onlyWhenPlayerOffline", false);
+
+        NOTIFY_ON_CANCEL = BUILDER
+                .comment("If true, also send Telegram notifications when a player's AE2 crafting order is cancelled.")
+                .define("notifyOnCancel", false);
+
+        STUCK_ALERT_MINUTES = BUILDER
+                .comment("Send a Telegram alert if an active AE2 crafting job makes no progress for this many minutes (0 = disabled).")
+                .defineInRange("stuckAlertMinutes", 10, 0, 1440);
+
+        DISABLE_NOTIFICATION = BUILDER
+                .comment("If true, send Telegram notifications silently (no sound/vibration).")
+                .define("disableNotification", false);
+
+        BATCH_WINDOW_SECONDS = BUILDER
+                .comment("Batch multiple notifications for the same chat within this window in seconds (0 = send immediately).")
+                .defineInRange("batchWindowSeconds", 3, 0, 60);
 
         IGNORE_FAKE_PLAYERS = BUILDER
                 .comment("Ignore orders submitted by fake players (automated machines masquerading as players).")
@@ -90,6 +129,14 @@ public final class Config {
         MIN_AMOUNT = BUILDER
                 .comment("Minimum requested output amount required to send a notification.")
                 .defineInRange("minAmount", 1L, 1L, Long.MAX_VALUE);
+
+        ITEM_BLACKLIST = BUILDER
+                .comment("Item/fluid IDs to ignore (supports '*' wildcard, e.g. 'ae2:*_cable', 'minecraft:glass').")
+                .defineListAllowEmpty("itemBlacklist", List.of(), obj -> obj instanceof String);
+
+        ITEM_WHITELIST = BUILDER
+                .comment("Optional allow-list of item/fluid IDs (supports '*' wildcard). If non-empty, only matching items notify.")
+                .defineListAllowEmpty("itemWhitelist", List.of(), obj -> obj instanceof String);
 
         LANGUAGE = BUILDER
                 .comment("Notification message language: 'ru' or 'en'.")
@@ -110,6 +157,16 @@ public final class Config {
         BUILDER.pop();
 
         SPEC = BUILDER.build();
+    }
+
+    public static boolean isBotConfigured() {
+        String token = BOT_TOKEN.get();
+        String key = API_KEY.get();
+        return (token != null && !token.isBlank()) || (key != null && !key.isBlank());
+    }
+
+    public static void syncApiKey() {
+        TelegramClient.setApiKey(API_KEY.get());
     }
 
     public static TelegramClient.ProxyConfig proxyConfig() {

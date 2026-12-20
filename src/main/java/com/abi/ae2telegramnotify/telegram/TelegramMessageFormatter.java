@@ -1,6 +1,7 @@
 package com.abi.ae2telegramnotify.telegram;
 
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Locale;
 
 public final class TelegramMessageFormatter {
@@ -51,6 +52,117 @@ public final class TelegramMessageFormatter {
             if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
                 sb.append("🌍 <b>Dimension:</b> ").append(escapeHtml(dimensionId)).append('\n');
             }
+        }
+
+        return sb.toString().trim();
+    }
+
+    public static String formatCancelledMessage(
+            String language,
+            String itemName,
+            String formattedAmount,
+            String playerName,
+            @Nullable String cpuName,
+            long elapsedNanos,
+            @Nullable String dimensionId,
+            boolean includeCpuName,
+            boolean includeDuration,
+            boolean includeDimension
+    ) {
+        boolean isRu = isRussian(language);
+        StringBuilder sb = new StringBuilder();
+
+        if (isRu) {
+            sb.append("⚠️ <b>Заказ AE2 отменён</b>\n\n");
+            sb.append("📦 <b>Предмет:</b> ").append(escapeHtml(itemName))
+                    .append(" × ").append(escapeHtml(formattedAmount)).append('\n');
+            sb.append("👤 <b>Игрок:</b> ").append(escapeHtml(playerName)).append('\n');
+            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
+                sb.append("🖥 <b>Процессор:</b> ").append(escapeHtml(cpuName)).append('\n');
+            }
+            if (includeDuration && elapsedNanos > 0) {
+                sb.append("⏱ <b>Прошло времени:</b> ").append(escapeHtml(formatDuration(elapsedNanos, true))).append('\n');
+            }
+            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
+                sb.append("🌍 <b>Измерение:</b> ").append(escapeHtml(dimensionId)).append('\n');
+            }
+        } else {
+            sb.append("⚠️ <b>AE2 Crafting Order Cancelled</b>\n\n");
+            sb.append("📦 <b>Item:</b> ").append(escapeHtml(itemName))
+                    .append(" × ").append(escapeHtml(formattedAmount)).append('\n');
+            sb.append("👤 <b>Player:</b> ").append(escapeHtml(playerName)).append('\n');
+            if (includeCpuName && cpuName != null && !cpuName.isBlank()) {
+                sb.append("🖥 <b>CPU:</b> ").append(escapeHtml(cpuName)).append('\n');
+            }
+            if (includeDuration && elapsedNanos > 0) {
+                sb.append("⏱ <b>Elapsed:</b> ").append(escapeHtml(formatDuration(elapsedNanos, false))).append('\n');
+            }
+            if (includeDimension && dimensionId != null && !dimensionId.isBlank()) {
+                sb.append("🌍 <b>Dimension:</b> ").append(escapeHtml(dimensionId)).append('\n');
+            }
+        }
+
+        return sb.toString().trim();
+    }
+
+    public static String formatBatchMessage(
+            String language,
+            List<NotificationBatcher.BatchEntry> entries,
+            boolean includeCpuName,
+            boolean includeDuration,
+            boolean includeDimension
+    ) {
+        if (entries.size() == 1) {
+            NotificationBatcher.BatchEntry e = entries.get(0);
+            return e.cancelled()
+                    ? formatCancelledMessage(language, e.itemName(), e.formattedAmount(), e.playerName(),
+                    e.cpuName(), e.elapsedNanos(), e.dimensionId(), includeCpuName, includeDuration, includeDimension)
+                    : formatCompletionMessage(language, e.itemName(), e.formattedAmount(), e.playerName(),
+                    e.cpuName(), e.elapsedNanos(), e.dimensionId(), includeCpuName, includeDuration, includeDimension);
+        }
+
+        boolean isRu = isRussian(language);
+        boolean anyCancelled = entries.stream().anyMatch(NotificationBatcher.BatchEntry::cancelled);
+        boolean allCancelled = entries.stream().allMatch(NotificationBatcher.BatchEntry::cancelled);
+
+        StringBuilder sb = new StringBuilder();
+        if (isRu) {
+            if (allCancelled) {
+                sb.append("⚠️ <b>Отменено заказов AE2: ").append(entries.size()).append("</b>\n\n");
+            } else if (anyCancelled) {
+                sb.append("📋 <b>Сводка заказов AE2: ").append(entries.size()).append("</b>\n\n");
+            } else {
+                sb.append("✅ <b>Завершено заказов AE2: ").append(entries.size()).append("</b>\n\n");
+            }
+        } else {
+            if (allCancelled) {
+                sb.append("⚠️ <b>AE2 Orders Cancelled: ").append(entries.size()).append("</b>\n\n");
+            } else if (anyCancelled) {
+                sb.append("📋 <b>AE2 Orders Summary: ").append(entries.size()).append("</b>\n\n");
+            } else {
+                sb.append("✅ <b>AE2 Orders Finished: ").append(entries.size()).append("</b>\n\n");
+            }
+        }
+
+        int maxShown = 20;
+        int count = Math.min(entries.size(), maxShown);
+        for (int i = 0; i < count; i++) {
+            NotificationBatcher.BatchEntry e = entries.get(i);
+            sb.append(e.cancelled() ? "⚠️ " : "✅ ")
+                    .append("<b>").append(escapeHtml(e.itemName())).append("</b> × ")
+                    .append(escapeHtml(e.formattedAmount()));
+            if (includeDuration && e.elapsedNanos() > 0) {
+                sb.append(" (").append(escapeHtml(formatDuration(e.elapsedNanos(), isRu))).append(")");
+            }
+            if (includeCpuName && e.cpuName() != null && !e.cpuName().isBlank()) {
+                sb.append(" · ").append(escapeHtml(e.cpuName()));
+            }
+            sb.append('\n');
+        }
+
+        if (entries.size() > maxShown) {
+            int remaining = entries.size() - maxShown;
+            sb.append(isRu ? "… и ещё " + remaining : "… and " + remaining + " more");
         }
 
         return sb.toString().trim();

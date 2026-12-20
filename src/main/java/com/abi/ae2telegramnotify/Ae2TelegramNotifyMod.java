@@ -1,6 +1,8 @@
 package com.abi.ae2telegramnotify;
 
 import com.abi.ae2telegramnotify.command.NotifyCommands;
+import com.abi.ae2telegramnotify.handler.CraftingCompletionHandler;
+import com.abi.ae2telegramnotify.handler.CraftingStuckWatchdog;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,11 +38,21 @@ public class Ae2TelegramNotifyMod {
     }
 
     private void onServerStarting(ServerStartingEvent event) {
-        PlayerTelegramStore.getInstance().load();
+        Config.syncApiKey();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        store.load();
+        long savedOffset = store.loadUpdateOffset();
+        if (savedOffset > 0) {
+            TelegramClient.setLastUpdateOffset(savedOffset);
+        }
     }
 
     private void onServerStopping(ServerStoppingEvent event) {
-        PlayerTelegramStore.getInstance().saveIfDirty();
+        CraftingCompletionHandler.shutdownBatcher();
+        CraftingStuckWatchdog.clearAll();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        store.saveUpdateOffset(TelegramClient.getLastUpdateOffset());
+        store.saveIfDirty();
         TelegramClient.shutdown();
     }
 
