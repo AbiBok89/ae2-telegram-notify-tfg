@@ -22,7 +22,9 @@ class TelegramMessageFormatterTest {
         );
 
         assertTrue(msg.contains("AE2 // ГОТОВО"));
-        assertTrue(msg.contains("<pre>"));
+        assertTrue(msg.contains("<blockquote><code>"));
+        assertTrue(msg.contains("</code></blockquote>"));
+        assertFalse(msg.contains("<pre>"));
         assertTrue(msg.contains("&lt;Quantum &amp; Core&gt;"));
         assertTrue(msg.contains("× 64"));
         assertTrue(msg.contains("Player&lt;1&gt;"));

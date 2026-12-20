@@ -316,7 +316,7 @@ public final class CraftingStuckWatchdog {
         TelegramMessageFormatter.appendRow(table, isRu ? "Статус" : "Status", width, status);
 
         String header = isRu ? "AE2 // ЗАВИСАНИЕ" : "AE2 // STALL ALERT";
-        return "⚠️ <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        return "⚠️ <b><code>" + header + "</code></b>\n<blockquote><code>" + table.toString().stripTrailing() + "</code></blockquote>";
     }
 
     private static Object resolveJobKey(ExecutingCraftingJob job) {

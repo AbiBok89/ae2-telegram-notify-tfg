@@ -38,7 +38,7 @@ public final class TelegramMessageFormatter {
         }
 
         String header = isRu ? "AE2 // ГОТОВО" : "AE2 // CRAFT DONE";
-        return "✅ <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        return "✅ <b><code>" + header + "</code></b>\n<blockquote><code>" + table.toString().stripTrailing() + "</code></blockquote>";
     }
 
     public static String formatCancelledMessage(
@@ -70,7 +70,7 @@ public final class TelegramMessageFormatter {
         }
 
         String header = isRu ? "AE2 // ОТМЕНЕНО" : "AE2 // CRAFT CANCELLED";
-        return "⛔ <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        return "⛔ <b><code>" + header + "</code></b>\n<blockquote><code>" + table.toString().stripTrailing() + "</code></blockquote>";
     }
 
     public static String formatBatchMessage(
@@ -124,7 +124,7 @@ public final class TelegramMessageFormatter {
             table.append(isRu ? "... +" + remaining : "... +" + remaining + " more");
         }
 
-        return icon + " <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        return icon + " <b><code>" + header + "</code></b>\n<blockquote><code>" + table.toString().stripTrailing() + "</code></blockquote>";
     }
 
     public static String formatTestMessage(String language, String playerName, String chatId) {
@@ -136,7 +136,7 @@ public final class TelegramMessageFormatter {
         appendRow(table, isRu ? "Статус" : "Status", width, isRu ? "ПОДКЛЮЧЕНО" : "CONNECTED");
 
         String header = isRu ? "AE2 // ТЕСТ ОК" : "AE2 // TEST OK";
-        return "🔔 <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        return "🔔 <b><code>" + header + "</code></b>\n<blockquote><code>" + table.toString().stripTrailing() + "</code></blockquote>";
     }
 
     public static void appendRow(StringBuilder sb, String label, int labelWidth, @Nullable String value) {

@@ -419,7 +419,7 @@ public final class CraftingDashboardManager {
         }
 
         String header = isRu ? "AE2 // СТАТУС ЦП" : "AE2 // CPU STATUS";
-        return "🖥 <b><code>" + header + "</code></b>\n<pre>" + table.toString().stripTrailing() + "</pre>";
+        return "🖥 <b><code>" + header + "</code></b>\n<blockquote><code>" + table.toString().stripTrailing() + "</code></blockquote>";
     }
 
     static String renderProgressBar(int percent) {
