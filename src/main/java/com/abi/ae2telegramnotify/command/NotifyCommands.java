@@ -46,7 +46,9 @@ public final class NotifyCommands {
                 .then(Commands.literal("offlineonly")
                         .executes(NotifyCommands::toggleOfflineOnly))
                 .then(Commands.literal("dashboard")
-                        .executes(NotifyCommands::toggleDashboard))
+                        .executes(NotifyCommands::toggleDashboard)
+                        .then(Commands.literal("reset")
+                                .executes(NotifyCommands::resetDashboard)))
                 .then(Commands.literal("keep")
                         .then(Commands.argument("count", IntegerArgumentType.integer(0, 50))
                                 .executes(NotifyCommands::setKeepCount)))
@@ -89,6 +91,7 @@ public final class NotifyCommands {
                 parsed.chatId(),
                 parsed.threadId()
         );
+        CraftingDashboardManager.resetChat(parsed.formatDisplay());
         ctx.getSource().sendSuccess(() -> Component.literal(tr(
                 "Telegram привязан к " + parsed.formatDisplay() + ". Проверьте отправку командой /aenotify test",
                 "Telegram linked to " + parsed.formatDisplay() + ". Test it with /aenotify test"
@@ -244,6 +247,7 @@ public final class NotifyCommands {
 
                     String chatId = pollResult.chatId();
                     store.bind(playerUuid, playerName, chatId);
+                    CraftingDashboardManager.resetChat(chatId);
 
                     if (online != null) {
                         online.sendSystemMessage(Component.literal(tr(
@@ -336,6 +340,25 @@ public final class NotifyCommands {
                         ? tr("Живая панель ЦП в Telegram включена.", "Live CPU dashboard in Telegram enabled.")
                         : tr("Живая панель ЦП в Telegram выключена.", "Live CPU dashboard in Telegram disabled.")
         ).withStyle(nowEnabled ? ChatFormatting.GREEN : ChatFormatting.YELLOW), false);
+        return 1;
+    }
+
+    private static int resetDashboard(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        Optional<PlayerTelegramStore.ResolvedTarget> targetOpt = PlayerTelegramStore.getInstance()
+                .resolveTarget(player.getUUID(), Config.DEFAULT_CHAT_ID.get(), Config.DEFAULT_THREAD_ID.get());
+        if (targetOpt.isEmpty()) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        CraftingDashboardManager.resetChat(targetOpt.get().formatDisplay());
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Панель ЦП сброшена — новая панель появится при следующем обновлении.",
+                "CPU dashboard reset — a new panel will appear on the next refresh."
+        )).withStyle(ChatFormatting.GREEN), false);
         return 1;
     }
 
@@ -453,6 +476,7 @@ public final class NotifyCommands {
                 return;
             }
             if (result.ok()) {
+                CraftingDashboardManager.forceRefreshNextTick();
                 online.sendSystemMessage(Component.literal(tr(
                         "Тестовое уведомление отправлено в Telegram (" + target.formatDisplay() + ")!",
                         "Test notification sent to Telegram (" + target.formatDisplay() + ")!"

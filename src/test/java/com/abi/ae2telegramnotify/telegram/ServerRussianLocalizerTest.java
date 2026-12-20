@@ -49,4 +49,30 @@ class ServerRussianLocalizerTest {
         ServerRussianLocalizer.parseJsonInto(new ByteArrayInputStream(override.getBytes(StandardCharsets.UTF_8)), map);
         assertEquals("Свой процессор", map.get("item.ae2.logic_processor"));
     }
+
+    @Test
+    void loadsKubeJsAssetsDirectoryAndHumanizesRawKeys() throws Exception {
+        Path langDir = tempDir.resolve("kubejs").resolve("assets").resolve("kubejs").resolve("lang");
+        java.nio.file.Files.createDirectories(langDir);
+        java.nio.file.Files.writeString(
+                langDir.resolve("en_us.json"),
+                "{\"block.kubejs.solid_aluminium_casing\":\"Solid Aluminium Casing\",\"block.kubejs.custom_box\":\"Custom Box\"}",
+                StandardCharsets.UTF_8
+        );
+        java.nio.file.Files.writeString(
+                langDir.resolve("ru_ru.json"),
+                "{\"block.kubejs.solid_aluminium_casing\":\"Прочный алюминиевый корпус\"}",
+                StandardCharsets.UTF_8
+        );
+
+        Map<String, String> map = new HashMap<>();
+        Path assetsDir = tempDir.resolve("kubejs").resolve("assets");
+        assertEquals(1, ServerRussianLocalizer.loadFromAssetsDir(assetsDir, "en_us.json", map));
+        assertEquals(1, ServerRussianLocalizer.loadFromAssetsDir(assetsDir, "ru_ru.json", map));
+        assertEquals("Прочный алюминиевый корпус", map.get("block.kubejs.solid_aluminium_casing"));
+        assertEquals("Custom Box", map.get("block.kubejs.custom_box"));
+
+        assertEquals("Solid Aluminium Casing", ServerRussianLocalizer.humanizeRawKey("block.kubejs.solid_aluminium_casing"));
+        assertEquals("Сталь (Слиток)", ServerRussianLocalizer.humanizeRawKey("Сталь (Слиток)"));
+    }
 }

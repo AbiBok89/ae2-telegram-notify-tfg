@@ -48,7 +48,7 @@ public final class CraftingDashboardManager {
     private static final Set<String> IN_FLIGHT_UPDATES = ConcurrentHashMap.newKeySet();
     private static final Map<String, UUID> CHAT_OWNER_HINT = new ConcurrentHashMap<>();
 
-    private static int tickCounter = 0;
+    private static volatile int tickCounter = 0;
 
     private CraftingDashboardManager() {
     }
@@ -189,36 +189,46 @@ public final class CraftingDashboardManager {
                     TelegramClient.editMessageAsync(
                             apiBaseUrl, botToken, target.chatId(), existingMsgId, rendered, timeout, proxy
                     ).thenAccept(res -> {
-                        IN_FLIGHT_UPDATES.remove(chatKey);
                         if (res.ok()) {
+                            IN_FLIGHT_UPDATES.remove(chatKey);
                             LAST_RENDERED_TEXT.put(chatKey, rendered);
                         } else if (shouldRecreateDashboard(res)) {
+                            LOGGER.info("Dashboard message {} for chat {} is missing/uneditable ({}), recreating",
+                                    existingMsgId, chatKey, TelegramClient.redactSecrets(res.error()));
                             DASHBOARD_MSG_IDS.remove(chatKey);
                             LAST_RENDERED_TEXT.remove(chatKey);
                             store.saveDashboardMessageId(chatKey, 0L);
+                            sendAndPinDashboard(store, chatKey, target, apiBaseUrl, botToken, rendered, timeout, proxy, pinMessage);
+                        } else if (isChatInaccessible(res)) {
+                            DASHBOARD_MSG_IDS.remove(chatKey);
+                            LAST_RENDERED_TEXT.remove(chatKey);
+                            store.saveDashboardMessageId(chatKey, 0L);
+                            IN_FLIGHT_UPDATES.remove(chatKey);
+                        } else {
+                            IN_FLIGHT_UPDATES.remove(chatKey);
                         }
                     });
                 } else {
-                    TelegramClient.sendMessageAsync(
-                            apiBaseUrl, botToken, target.chatId(), target.threadId(), rendered, timeout, proxy, true
-                    ).thenAccept(res -> {
-                        IN_FLIGHT_UPDATES.remove(chatKey);
-                        if (res.ok() && res.messageId() > 0L) {
-                            LAST_RENDERED_TEXT.put(chatKey, rendered);
-                            DASHBOARD_MSG_IDS.put(chatKey, res.messageId());
-                            store.saveDashboardMessageId(chatKey, res.messageId());
-                            if (pinMessage) {
-                                TelegramClient.pinMessageAsync(
-                                        apiBaseUrl, botToken, target.chatId(), res.messageId(), true, timeout, proxy
-                                );
-                            }
-                        }
-                    });
+                    sendAndPinDashboard(store, chatKey, target, apiBaseUrl, botToken, rendered, timeout, proxy, pinMessage);
                 }
             }
         } catch (Exception e) {
             LOGGER.debug("Unexpected error updating Telegram CPU dashboard", e);
         }
+    }
+
+    public static void resetChat(@Nullable String chatKey) {
+        if (chatKey == null || chatKey.isBlank()) {
+            return;
+        }
+        DASHBOARD_MSG_IDS.remove(chatKey);
+        LAST_RENDERED_TEXT.remove(chatKey);
+        RECENT_NOTIFICATION_IDS.remove(chatKey);
+        IN_FLIGHT_UPDATES.remove(chatKey);
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        store.saveDashboardMessageId(chatKey, 0L);
+        store.saveRecentNotificationIds(chatKey, List.of());
+        forceRefreshNextTick();
     }
 
     public static void forceRefreshNextTick() {
@@ -275,14 +285,54 @@ public final class CraftingDashboardManager {
         return removed;
     }
 
-    private static boolean shouldRecreateDashboard(TelegramClient.SendResult res) {
+    private static void sendAndPinDashboard(
+            PlayerTelegramStore store,
+            String chatKey,
+            NotificationBatcher.TargetKey target,
+            String apiBaseUrl,
+            String botToken,
+            String rendered,
+            int timeout,
+            TelegramClient.ProxyConfig proxy,
+            boolean pinMessage
+    ) {
+        TelegramClient.sendMessageAsync(
+                apiBaseUrl, botToken, target.chatId(), target.threadId(), rendered, timeout, proxy, true
+        ).thenAccept(res -> {
+            IN_FLIGHT_UPDATES.remove(chatKey);
+            if (res.ok() && res.messageId() > 0L) {
+                LAST_RENDERED_TEXT.put(chatKey, rendered);
+                DASHBOARD_MSG_IDS.put(chatKey, res.messageId());
+                store.saveDashboardMessageId(chatKey, res.messageId());
+                if (pinMessage) {
+                    TelegramClient.pinMessageAsync(
+                            apiBaseUrl, botToken, target.chatId(), res.messageId(), true, timeout, proxy
+                    );
+                }
+            }
+        });
+    }
+
+    static boolean shouldRecreateDashboard(TelegramClient.SendResult res) {
         if (res.statusCode() != 400 || res.error() == null) {
             return false;
         }
         String err = res.error().toLowerCase(Locale.ROOT);
         return err.contains("message to edit not found")
+                || err.contains("message_to_edit_not_found")
                 || err.contains("message can't be edited")
-                || err.contains("message_id_invalid");
+                || err.contains("message_id_invalid")
+                || err.contains("there is no text in the message");
+    }
+
+    static boolean isChatInaccessible(TelegramClient.SendResult res) {
+        if (res.statusCode() == 403) {
+            return true;
+        }
+        if (res.statusCode() == 400 && res.error() != null) {
+            return res.error().toLowerCase(Locale.ROOT).contains("chat not found");
+        }
+        return false;
     }
 
     private static NotificationBatcher.TargetKey parseTargetKey(String chatKey) {

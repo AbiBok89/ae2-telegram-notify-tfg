@@ -29,13 +29,18 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * Loads Russian translations (assets/{modid}/lang/ru_ru.json) from installed mod JARs,
- * resourcepacks, and config/ae2telegramnotify-lang/*.json on a dedicated server so Telegram
- * notifications display localized Russian item names instead of English fallback strings.
+ * Loads Russian translations (and English fallbacks for mods like KubeJS) from:
+ * - mods/*.jar
+ * - resourcepacks/*.zip and unpacked resourcepacks/<name>/assets/
+ * - kubejs/assets/
+ * - config/ae2telegramnotify-lang/*.json (highest priority)
+ *
+ * This lets a dedicated server display localized item names in Telegram without client mods.
  */
 public final class ServerRussianLocalizer {
     private static final Logger LOGGER = LoggerFactory.getLogger(ServerRussianLocalizer.class);
     private static final Pattern FORMAT_PLACEHOLDER = Pattern.compile("%(?:(\\d+)\\$)?s");
+    private static final Pattern RAW_LANG_KEY = Pattern.compile("^(?:item|block|fluid|entity|gas|material|gtceu|tfc)\\.[a-z0-9_.-]+$");
 
     private static volatile Map<String, String> translations = Map.of();
 
@@ -48,25 +53,35 @@ public final class ServerRussianLocalizer {
 
     public static void loadNow() {
         long start = System.currentTimeMillis();
-        Map<String, String> loaded = new HashMap<>(16384);
-        int sources = 0;
+        Map<String, String> loaded = new HashMap<>(32768);
+        int enSources = 0;
+        int ruSources = 0;
 
         try {
             Path modsDir = FMLPaths.MODSDIR.get();
-            sources += loadFromArchiveDir(modsDir, ".jar", loaded);
-
             Path gameDir = FMLPaths.GAMEDIR.get();
-            sources += loadFromArchiveDir(gameDir.resolve("resourcepacks"), ".zip", loaded);
-
+            Path resourcePacksDir = gameDir.resolve("resourcepacks");
+            Path kubejsAssetsDir = gameDir.resolve("kubejs").resolve("assets");
             Path customLangDir = FMLPaths.CONFIGDIR.get().resolve("ae2telegramnotify-lang");
-            sources += loadFromJsonDir(customLangDir, loaded);
+
+            // 1) Base English fallback (prevents raw keys like block.kubejs.solid_aluminium_casing)
+            enSources += loadFromArchiveDir(modsDir, ".jar", "/lang/en_us.json", loaded);
+            enSources += loadFromResourcePacksDir(resourcePacksDir, "/lang/en_us.json", loaded);
+            enSources += loadFromAssetsDir(kubejsAssetsDir, "en_us.json", loaded);
+            enSources += loadSpecificJsonFile(customLangDir.resolve("en_us.json"), loaded);
+
+            // 2) Russian translations (override English wherever available)
+            ruSources += loadFromArchiveDir(modsDir, ".jar", "/lang/ru_ru.json", loaded);
+            ruSources += loadFromResourcePacksDir(resourcePacksDir, "/lang/ru_ru.json", loaded);
+            ruSources += loadFromAssetsDir(kubejsAssetsDir, "ru_ru.json", loaded);
+            ruSources += loadFromJsonDir(customLangDir, loaded);
         } catch (Throwable t) {
             LOGGER.warn("Failed to load server-side Russian translations: {}", t.getMessage());
         }
 
         translations = loaded.isEmpty() ? Map.of() : Map.copyOf(loaded);
-        LOGGER.info("Loaded {} Russian translation keys from {} sources in {} ms",
-                translations.size(), sources, System.currentTimeMillis() - start);
+        LOGGER.info("Loaded {} translation keys ({} ru_ru + {} en_us sources) in {} ms",
+                translations.size(), ruSources, enSources, System.currentTimeMillis() - start);
     }
 
     public static void clear() {
@@ -81,18 +96,21 @@ public final class ServerRussianLocalizer {
         if (component == null) {
             return "";
         }
-        if (!TelegramMessageFormatter.isRussian(language)) {
-            return component.getString();
-        }
         Map<String, String> dict = translations;
+        if (!TelegramMessageFormatter.isRussian(language)) {
+            return humanizeRawKey(component.getString());
+        }
         if (dict.isEmpty()) {
-            return component.getString();
+            return humanizeRawKey(component.getString());
         }
         try {
             String rendered = renderComponent(component, dict);
-            return rendered.isBlank() ? component.getString() : rendered;
+            if (rendered.isBlank()) {
+                return humanizeRawKey(component.getString());
+            }
+            return humanizeRawKey(rendered);
         } catch (Exception e) {
-            return component.getString();
+            return humanizeRawKey(component.getString());
         }
     }
 
@@ -115,11 +133,9 @@ public final class ServerRussianLocalizer {
             } else if (translatable.getFallback() != null) {
                 sb.append(formatTemplate(translatable.getFallback(), resolvedArgs));
             } else {
-                sb.append(component.copy().withStyle(component.getStyle()).getString());
-                return sb.toString();
+                sb.append(humanizeRawKey(key));
             }
         } else {
-            // Render only own contents without duplicating siblings
             component.getContents().visit(part -> {
                 sb.append(part);
                 return java.util.Optional.empty();
@@ -130,6 +146,36 @@ public final class ServerRussianLocalizer {
             sb.append(renderComponent(sibling, dict));
         }
         return sb.toString();
+    }
+
+    static String humanizeRawKey(@Nullable String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String trimmed = text.trim();
+        if (!RAW_LANG_KEY.matcher(trimmed).matches()) {
+            return text;
+        }
+        int lastDot = trimmed.lastIndexOf('.');
+        String tail = lastDot >= 0 ? trimmed.substring(lastDot + 1) : trimmed;
+        if (tail.isBlank()) {
+            return text;
+        }
+        String[] words = tail.split("_+");
+        StringBuilder sb = new StringBuilder(tail.length());
+        for (String w : words) {
+            if (w.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(Character.toUpperCase(w.charAt(0)));
+            if (w.length() > 1) {
+                sb.append(w.substring(1));
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : text;
     }
 
     public static String formatTemplate(String template, Object[] args) {
@@ -160,7 +206,60 @@ public final class ServerRussianLocalizer {
         return sb.toString().replace("%%", "%");
     }
 
-    private static int loadFromArchiveDir(Path dir, String extension, Map<String, String> target) {
+    private static int loadFromResourcePacksDir(Path resourcePacksDir, String suffix, Map<String, String> target) {
+        if (!Files.isDirectory(resourcePacksDir)) {
+            return 0;
+        }
+        int count = loadFromArchiveDir(resourcePacksDir, ".zip", suffix, target);
+        String targetFileName = suffix.substring(suffix.lastIndexOf('/') + 1);
+        try (Stream<Path> stream = Files.list(resourcePacksDir)) {
+            var dirs = stream
+                    .filter(Files::isDirectory)
+                    .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                    .toList();
+            for (Path packDir : dirs) {
+                count += loadFromAssetsDir(packDir.resolve("assets"), targetFileName, target);
+            }
+        } catch (IOException e) {
+            LOGGER.debug("Failed to list resourcepacks directory {}: {}", resourcePacksDir, e.getMessage());
+        }
+        return count;
+    }
+
+    static int loadFromAssetsDir(Path assetsDir, String langFileName, Map<String, String> target) {
+        if (!Files.isDirectory(assetsDir)) {
+            return 0;
+        }
+        int count = 0;
+        String wantedLower = langFileName.toLowerCase(Locale.ROOT);
+        try (Stream<Path> namespaces = Files.list(assetsDir)) {
+            var nsList = namespaces
+                    .filter(Files::isDirectory)
+                    .sorted(Comparator.comparing(p -> p.getFileName().toString()))
+                    .toList();
+            for (Path nsDir : nsList) {
+                Path langDir = nsDir.resolve("lang");
+                if (!Files.isDirectory(langDir)) {
+                    continue;
+                }
+                try (Stream<Path> langFiles = Files.list(langDir)) {
+                    var matching = langFiles
+                            .filter(p -> Files.isRegularFile(p)
+                                    && p.getFileName().toString().toLowerCase(Locale.ROOT).equals(wantedLower))
+                            .toList();
+                    for (Path file : matching) {
+                        count += loadSpecificJsonFile(file, target);
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        } catch (IOException e) {
+            LOGGER.debug("Failed to list assets directory {}: {}", assetsDir, e.getMessage());
+        }
+        return count;
+    }
+
+    private static int loadFromArchiveDir(Path dir, String extension, String entrySuffix, Map<String, String> target) {
         if (!Files.isDirectory(dir)) {
             return 0;
         }
@@ -171,7 +270,7 @@ public final class ServerRussianLocalizer {
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
             for (Path archive : archives) {
-                loadedFiles += readArchiveRuLang(archive, target);
+                loadedFiles += readArchiveLang(archive, entrySuffix, target);
             }
         } catch (IOException e) {
             LOGGER.debug("Failed to list archive directory {}: {}", dir, e.getMessage());
@@ -180,7 +279,12 @@ public final class ServerRussianLocalizer {
     }
 
     static int readArchiveRuLang(Path archivePath, Map<String, String> target) {
+        return readArchiveLang(archivePath, "/lang/ru_ru.json", target);
+    }
+
+    static int readArchiveLang(Path archivePath, String entrySuffix, Map<String, String> target) {
         int count = 0;
+        String suffixLower = entrySuffix.toLowerCase(Locale.ROOT);
         try (ZipFile zip = new ZipFile(archivePath.toFile(), StandardCharsets.UTF_8)) {
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
@@ -189,7 +293,7 @@ public final class ServerRussianLocalizer {
                     continue;
                 }
                 String name = entry.getName().replace('\\', '/').toLowerCase(Locale.ROOT);
-                if (name.startsWith("assets/") && name.endsWith("/lang/ru_ru.json")) {
+                if (name.startsWith("assets/") && name.endsWith(suffixLower)) {
                     try (InputStream in = zip.getInputStream(entry)) {
                         parseJsonInto(in, target);
                         count++;
@@ -211,21 +315,31 @@ public final class ServerRussianLocalizer {
         int count = 0;
         try (Stream<Path> stream = Files.list(dir)) {
             var files = stream
-                    .filter(p -> Files.isRegularFile(p) && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
+                    .filter(p -> Files.isRegularFile(p)
+                            && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json")
+                            && !p.getFileName().toString().equalsIgnoreCase("en_us.json"))
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
             for (Path file : files) {
-                try (InputStream in = Files.newInputStream(file)) {
-                    parseJsonInto(in, target);
-                    count++;
-                } catch (Exception e) {
-                    LOGGER.debug("Skipping invalid JSON lang file {}: {}", file, e.getMessage());
-                }
+                count += loadSpecificJsonFile(file, target);
             }
         } catch (IOException e) {
             LOGGER.debug("Failed to list custom lang directory {}: {}", dir, e.getMessage());
         }
         return count;
+    }
+
+    private static int loadSpecificJsonFile(Path file, Map<String, String> target) {
+        if (!Files.isRegularFile(file)) {
+            return 0;
+        }
+        try (InputStream in = Files.newInputStream(file)) {
+            parseJsonInto(in, target);
+            return 1;
+        } catch (Exception e) {
+            LOGGER.debug("Skipping invalid JSON lang file {}: {}", file, e.getMessage());
+            return 0;
+        }
     }
 
     static void parseJsonInto(InputStream in, Map<String, String> target) {

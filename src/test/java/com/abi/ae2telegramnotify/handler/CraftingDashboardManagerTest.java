@@ -64,4 +64,21 @@ class CraftingDashboardManagerTest {
         assertTrue(ru.contains("0/8 занято | Свободно: 8"));
         assertTrue(ru.contains("[OK] Свободно ЦП: 8"));
     }
+
+    @Test
+    void detectsDeletedOrInaccessibleDashboardResponses() {
+        assertTrue(CraftingDashboardManager.shouldRecreateDashboard(
+                com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(400, "Bad Request: message to edit not found")));
+        assertTrue(CraftingDashboardManager.shouldRecreateDashboard(
+                com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(400, "Bad Request: message can't be edited")));
+        assertTrue(CraftingDashboardManager.shouldRecreateDashboard(
+                com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(400, "Bad Request: MESSAGE_ID_INVALID")));
+        assertFalse(CraftingDashboardManager.shouldRecreateDashboard(
+                com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(500, "Internal Server Error")));
+
+        assertTrue(CraftingDashboardManager.isChatInaccessible(
+                com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(400, "Bad Request: chat not found")));
+        assertTrue(CraftingDashboardManager.isChatInaccessible(
+                com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(403, "Forbidden: bot was blocked by the user")));
+    }
 }
