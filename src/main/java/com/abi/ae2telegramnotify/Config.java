@@ -1,5 +1,6 @@
 package com.abi.ae2telegramnotify;
 
+import com.abi.ae2telegramnotify.telegram.QuietHoursHelper;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import net.minecraftforge.common.ForgeConfigSpec;
 
@@ -40,7 +41,17 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue DASHBOARD_ENABLED;
     public static final ForgeConfigSpec.IntValue DASHBOARD_UPDATE_SECONDS;
     public static final ForgeConfigSpec.BooleanValue DASHBOARD_PIN_MESSAGE;
+    public static final ForgeConfigSpec.BooleanValue DASHBOARD_COMPACT_FREE_CPUS;
     public static final ForgeConfigSpec.IntValue MAX_VISIBLE_NOTIFICATIONS;
+    public static final ForgeConfigSpec.BooleanValue POWER_ALERT_ENABLED;
+
+    public static final ForgeConfigSpec.BooleanValue ENABLE_BOT_POLLING;
+    public static final ForgeConfigSpec.IntValue BOT_POLL_INTERVAL_SECONDS;
+
+    public static final ForgeConfigSpec.BooleanValue QUIET_HOURS_ENABLED;
+    public static final ForgeConfigSpec.ConfigValue<String> QUIET_HOURS_START;
+    public static final ForgeConfigSpec.ConfigValue<String> QUIET_HOURS_END;
+    public static final ForgeConfigSpec.ConfigValue<String> QUIET_HOURS_TIMEZONE;
 
     public static final ForgeConfigSpec SPEC;
 
@@ -175,9 +186,45 @@ public final class Config {
                 .comment("Automatically pin the live CPU dashboard message when it is first created.")
                 .define("dashboardPinMessage", true);
 
+        DASHBOARD_COMPACT_FREE_CPUS = BUILDER
+                .comment("If true, collapse idle CPUs into a single summary line in the live dashboard.")
+                .define("dashboardCompactFreeCpus", false);
+
         MAX_VISIBLE_NOTIFICATIONS = BUILDER
-                .comment("Maximum number of completion/cancel notifications to keep below the dashboard (e.g. 1, 3, or 5; 0 = keep all). Can be overridden per player via /aenotify keep <N>.")
+                .comment("Maximum number of completion/cancel/stuck notifications to keep below the dashboard (e.g. 1, 3, or 5; 0 = keep all). Can be overridden per player via /aenotify keep <N>.")
                 .defineInRange("maxVisibleNotifications", 3, 0, 50);
+
+        POWER_ALERT_ENABLED = BUILDER
+                .comment("If true, send a Telegram alert when an ME network loses power (and update it when power returns).")
+                .define("powerAlertEnabled", true);
+
+        BUILDER.pop();
+
+        BUILDER.push("interactive");
+
+        ENABLE_BOT_POLLING = BUILDER
+                .comment("Enable lightweight background polling for Telegram bot commands (/cpus, /status, /pause, /resume, /unlink) and inline buttons ([Cancel], [Refresh]). Auto-pauses if webhook (409) is active.")
+                .define("enableBotPolling", true);
+
+        BOT_POLL_INTERVAL_SECONDS = BUILDER
+                .comment("Polling interval in seconds for incoming Telegram commands and button presses.")
+                .defineInRange("botPollIntervalSeconds", 5, 3, 60);
+
+        QUIET_HOURS_ENABLED = BUILDER
+                .comment("Enable quiet hours during which Telegram notifications are sent silently (disable_notification = true).")
+                .define("quietHoursEnabled", false);
+
+        QUIET_HOURS_START = BUILDER
+                .comment("Quiet hours start time (HH:mm, 24h format).")
+                .define("quietHoursStart", "23:00");
+
+        QUIET_HOURS_END = BUILDER
+                .comment("Quiet hours end time (HH:mm, 24h format).")
+                .define("quietHoursEnd", "08:00");
+
+        QUIET_HOURS_TIMEZONE = BUILDER
+                .comment("IANA timezone ID for quiet hours (e.g. 'Europe/Moscow', 'UTC').")
+                .define("quietHoursTimezone", "Europe/Moscow");
 
         BUILDER.pop();
 
@@ -188,6 +235,19 @@ public final class Config {
         String token = BOT_TOKEN.get();
         String key = API_KEY.get();
         return (token != null && !token.isBlank()) || (key != null && !key.isBlank());
+    }
+
+    public static boolean shouldDisableNotification() {
+        return DISABLE_NOTIFICATION.get() || isQuietHoursActive();
+    }
+
+    public static boolean isQuietHoursActive() {
+        return QuietHoursHelper.isQuietNow(
+                QUIET_HOURS_ENABLED.get(),
+                QUIET_HOURS_START.get(),
+                QUIET_HOURS_END.get(),
+                QUIET_HOURS_TIMEZONE.get()
+        );
     }
 
     public static void syncApiKey() {

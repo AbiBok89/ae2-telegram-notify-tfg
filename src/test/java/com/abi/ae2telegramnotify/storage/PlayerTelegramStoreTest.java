@@ -130,5 +130,17 @@ class PlayerTelegramStoreTest {
 
         store.saveStuckAlertMessages(craftingId, java.util.List.of());
         assertNull(store.loadStuckAlertMessages().get(craftingId));
+
+        // Personal thresholds, language, and chatId lookup
+        assertTrue(store.setMinElapsedSeconds(uuid, 45));
+        assertEquals(45, store.getEffectiveMinElapsedSeconds(uuid, 0));
+        assertTrue(store.setMinAmount(uuid, 16L));
+        assertEquals(16L, store.getEffectiveMinAmount(uuid, 1L));
+        assertTrue(store.setLanguage(uuid, "en"));
+        assertEquals("en", store.getEffectiveLanguage(uuid, "ru"));
+        assertEquals(uuid, store.findUuidByChatId("12345"));
+
+        String code = store.createLinkCode(uuid);
+        assertEquals(uuid, store.findPendingLinkOwner("/start " + code.toLowerCase()));
     }
 }

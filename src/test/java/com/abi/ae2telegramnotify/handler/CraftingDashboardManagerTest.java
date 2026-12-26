@@ -93,4 +93,25 @@ class CraftingDashboardManagerTest {
         assertTrue(CraftingDashboardManager.isChatInaccessible(
                 com.abi.ae2telegramnotify.telegram.TelegramClient.SendResult.failure(403, "Forbidden: bot was blocked by the user")));
     }
+
+    @Test
+    void estimatesEtaCompactModeAndPowerAlertMessages() {
+        String key = "eta-test-cpu";
+        assertEquals(0L, CraftingDashboardManager.estimateEtaNanos(key, 10, 100, 1_000L));
+        long etaNanos = CraftingDashboardManager.estimateEtaNanos(key, 20, 100, 11_000L);
+        // 10 items in 10s => 80 remaining => ~80s
+        assertTrue(etaNanos >= 79_000_000_000L && etaNanos <= 81_000_000_000L);
+
+        List<CraftingDashboardManager.CpuSnapshot> cpus = List.of(
+                new CraftingDashboardManager.CpuSnapshot("#1", 65536L, 4, true, "Сталь", "100", 20, 10_000_000_000L, etaNanos),
+                new CraftingDashboardManager.CpuSnapshot("#2", 16384L, 1, false, null, null, 0, 0L, 0L)
+        );
+        String compact = CraftingDashboardManager.formatDashboardMessage("ru", cpus, true);
+        assertTrue(compact.contains("(~01:20)"));
+        assertTrue(compact.contains("[OK] Свободно ЦП: 1"));
+        assertFalse(compact.contains("#2 (16K"));
+
+        assertTrue(CraftingDashboardManager.formatPowerAlertMessage("ru", false).contains("НЕТ ПИТАНИЯ"));
+        assertTrue(CraftingDashboardManager.formatPowerAlertMessage("ru", true).contains("ПИТАНИЕ ОК"));
+    }
 }

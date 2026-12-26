@@ -6,6 +6,7 @@ import com.abi.ae2telegramnotify.handler.CraftingDashboardManager;
 import com.abi.ae2telegramnotify.handler.CraftingStuckWatchdog;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
 import com.abi.ae2telegramnotify.telegram.ServerRussianLocalizer;
+import com.abi.ae2telegramnotify.telegram.TelegramBotPollingService;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
 import net.minecraft.server.level.ServerPlayer;
@@ -61,6 +62,7 @@ public class Ae2TelegramNotifyMod {
         CraftingCompletionHandler.shutdownBatcher();
         CraftingStuckWatchdog.clearAll();
         CraftingDashboardManager.clearRuntime();
+        TelegramBotPollingService.reset();
         ServerRussianLocalizer.clear();
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
         store.saveUpdateOffset(TelegramClient.getLastUpdateOffset());
@@ -71,6 +73,7 @@ public class Ae2TelegramNotifyMod {
     private void onServerTick(TickEvent.ServerTickEvent event) {
         if (event.phase == TickEvent.Phase.END) {
             CraftingDashboardManager.onServerTick(event.getServer());
+            TelegramBotPollingService.onServerTick(event.getServer());
         }
     }
 

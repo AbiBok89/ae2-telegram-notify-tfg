@@ -116,7 +116,8 @@ public final class CraftingCompletionHandler {
             }
 
             long amount = finalOutput.amount();
-            if (amount < Config.MIN_AMOUNT.get() && alerts.isEmpty()) {
+            long minAmount = store.getEffectiveMinAmount(playerUuid, Config.MIN_AMOUNT.get());
+            if (amount < minAmount && alerts.isEmpty()) {
                 return;
             }
 
@@ -127,10 +128,12 @@ public final class CraftingCompletionHandler {
 
             ElapsedTimeTracker tracker = accessor.ae2tg$getTimeTracker();
             long elapsedNanos = tracker != null ? Math.max(0L, tracker.getElapsedTime()) : 0L;
-            long minElapsedNanos = Config.MIN_ELAPSED_SECONDS.get() * 1_000_000_000L;
+            long minElapsedNanos = store.getEffectiveMinElapsedSeconds(playerUuid, Config.MIN_ELAPSED_SECONDS.get()) * 1_000_000_000L;
             if (!cancelled && elapsedNanos < minElapsedNanos && alerts.isEmpty()) {
                 return;
             }
+
+            String playerLanguage = store.getEffectiveLanguage(playerUuid, Config.LANGUAGE.get());
 
             Optional<PlayerTelegramStore.ResolvedTarget> targetOpt = store.resolveTarget(
                     playerUuid,
@@ -145,7 +148,12 @@ public final class CraftingCompletionHandler {
                 store.updateKnownName(playerUuid, playerName);
             }
 
-            String itemName = ServerRussianLocalizer.localize(finalOutput.what().getDisplayName(), Config.LANGUAGE.get());
+            String itemName = ServerRussianLocalizer.localize(finalOutput.what().getDisplayName(), playerLanguage);
+            if (cancelled) {
+                CraftingStatsTracker.recordCancelled();
+            } else {
+                CraftingStatsTracker.recordFinished(itemName, elapsedNanos);
+            }
             String formattedAmount = finalOutput.what().formatAmount(amount, AmountFormat.FULL);
             Component cpuNameComponent = cluster.getName();
             String cpuName = cpuNameComponent != null ? cpuNameComponent.getString() : null;
@@ -164,11 +172,11 @@ public final class CraftingCompletionHandler {
                         : globalMax;
                 String statusMessage = cancelled
                         ? TelegramMessageFormatter.formatCancelledMessage(
-                        Config.LANGUAGE.get(), itemName, formattedAmount, playerName, cpuName,
+                        playerLanguage, itemName, formattedAmount, playerName, cpuName,
                         elapsedNanos, dimensionId, Config.INCLUDE_CPU_NAME.get(),
                         Config.INCLUDE_DURATION.get(), Config.INCLUDE_DIMENSION.get())
                         : TelegramMessageFormatter.formatCompletionMessage(
-                        Config.LANGUAGE.get(), itemName, formattedAmount, playerName, cpuName,
+                        playerLanguage, itemName, formattedAmount, playerName, cpuName,
                         elapsedNanos, dimensionId, Config.INCLUDE_CPU_NAME.get(),
                         Config.INCLUDE_DURATION.get(), Config.INCLUDE_DIMENSION.get());
                 replaceStuckAlertsWithStatus(
@@ -270,7 +278,7 @@ public final class CraftingCompletionHandler {
     ) {
         TelegramClient.sendMessageAsync(
                 apiBaseUrl, botToken, target.chatId(), target.threadId(), statusMessage,
-                timeout, proxy, Config.DISABLE_NOTIFICATION.get()
+                timeout, proxy, Config.shouldDisableNotification()
         ).thenAccept(result -> {
             if (!result.ok()) {
                 String safeError = TelegramClient.redactSecrets(result.error());
@@ -321,8 +329,16 @@ public final class CraftingCompletionHandler {
             }
             String botToken = Config.BOT_TOKEN.get();
 
+            String batchLang = Config.LANGUAGE.get();
+            PlayerTelegramStore storeForLang = PlayerTelegramStore.getInstance();
+            for (NotificationBatcher.BatchEntry e : entries) {
+                if (e.personalBinding()) {
+                    batchLang = storeForLang.getEffectiveLanguage(e.playerUuid(), batchLang);
+                    break;
+                }
+            }
             String message = TelegramMessageFormatter.formatBatchMessage(
-                    Config.LANGUAGE.get(),
+                    batchLang,
                     entries,
                     Config.INCLUDE_CPU_NAME.get(),
                     Config.INCLUDE_DURATION.get(),
@@ -337,7 +353,7 @@ public final class CraftingCompletionHandler {
                     message,
                     Config.REQUEST_TIMEOUT_SECONDS.get(),
                     Config.proxyConfig(),
-                    Config.DISABLE_NOTIFICATION.get()
+                    Config.shouldDisableNotification()
             ).thenAccept(result -> {
                 if (!result.ok()) {
                     String safeError = TelegramClient.redactSecrets(result.error());

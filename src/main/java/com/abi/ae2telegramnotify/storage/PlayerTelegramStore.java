@@ -131,6 +131,9 @@ public class PlayerTelegramStore {
         Boolean previousOfflineOnly = existing != null ? existing.onlyWhenOffline : null;
         Boolean previousDashboard = existing != null ? existing.dashboardEnabled : null;
         Integer previousMaxKeep = existing != null ? existing.maxVisibleNotifications : null;
+        Integer previousMinElapsed = existing != null ? existing.minElapsedSeconds : null;
+        Long previousMinAmount = existing != null ? existing.minAmount : null;
+        String previousLanguage = existing != null ? existing.language : null;
 
         PlayerBinding binding = new PlayerBinding(
                 playerName,
@@ -142,6 +145,9 @@ public class PlayerTelegramStore {
         );
         binding.dashboardEnabled = previousDashboard;
         binding.maxVisibleNotifications = previousMaxKeep;
+        binding.minElapsedSeconds = previousMinElapsed;
+        binding.minAmount = previousMinAmount;
+        binding.language = previousLanguage;
         bindings.put(playerUuid, binding);
         pendingLinks.remove(playerUuid);
         dirty = true;
@@ -410,6 +416,101 @@ public class PlayerTelegramStore {
         return Math.max(0, globalDefault);
     }
 
+    public boolean setMinElapsedSeconds(UUID playerUuid, int seconds) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null) {
+            return false;
+        }
+        existing.minElapsedSeconds = Math.max(0, Math.min(86400, seconds));
+        dirty = true;
+        save();
+        return true;
+    }
+
+    public int getEffectiveMinElapsedSeconds(UUID playerUuid, int globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing != null && existing.minElapsedSeconds != null && existing.minElapsedSeconds >= 0) {
+            return existing.minElapsedSeconds;
+        }
+        return Math.max(0, globalDefault);
+    }
+
+    public boolean setMinAmount(UUID playerUuid, long amount) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null) {
+            return false;
+        }
+        existing.minAmount = Math.max(1L, amount);
+        dirty = true;
+        save();
+        return true;
+    }
+
+    public long getEffectiveMinAmount(UUID playerUuid, long globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing != null && existing.minAmount != null && existing.minAmount >= 1L) {
+            return existing.minAmount;
+        }
+        return Math.max(1L, globalDefault);
+    }
+
+    public boolean setLanguage(UUID playerUuid, @Nullable String language) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing == null) {
+            return false;
+        }
+        if (language == null || language.isBlank()) {
+            existing.language = null;
+        } else {
+            existing.language = language.trim().toLowerCase(java.util.Locale.ROOT).startsWith("en") ? "en" : "ru";
+        }
+        dirty = true;
+        save();
+        return true;
+    }
+
+    public String getEffectiveLanguage(UUID playerUuid, String globalDefault) {
+        PlayerBinding existing = bindings.get(playerUuid);
+        if (existing != null && existing.language != null && !existing.language.isBlank()) {
+            return existing.language;
+        }
+        return globalDefault;
+    }
+
+    @Nullable
+    public UUID findUuidByChatId(@Nullable String chatId) {
+        if (chatId == null || chatId.isBlank()) {
+            return null;
+        }
+        String trimmed = chatId.trim();
+        for (var entry : bindings.entrySet()) {
+            PlayerBinding b = entry.getValue();
+            if (b != null && b.chatId != null && b.chatId.trim().equals(trimmed)) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    public UUID findPendingLinkOwner(@Nullable String rawText) {
+        if (rawText == null || rawText.isBlank()) {
+            return null;
+        }
+        purgeExpiredCodes();
+        String upper = rawText.trim().toUpperCase(java.util.Locale.ROOT);
+        String candidate = upper.startsWith("/START ") ? upper.substring("/START ".length()).trim() : upper;
+        if (candidate.isEmpty()) {
+            return null;
+        }
+        for (var entry : pendingLinks.entrySet()) {
+            if (entry.getValue().code().equalsIgnoreCase(candidate)) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
     public void updateKnownName(UUID playerUuid, String playerName) {
         PlayerBinding existing = bindings.get(playerUuid);
         if (existing != null && playerName != null && !playerName.equals(existing.lastKnownName)) {
@@ -497,6 +598,12 @@ public class PlayerTelegramStore {
         public Boolean dashboardEnabled;
         @Nullable
         public Integer maxVisibleNotifications;
+        @Nullable
+        public Integer minElapsedSeconds;
+        @Nullable
+        public Long minAmount;
+        @Nullable
+        public String language;
         public long boundAtEpochSeconds;
 
         public PlayerBinding() {

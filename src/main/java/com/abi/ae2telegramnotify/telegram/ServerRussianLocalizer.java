@@ -42,6 +42,8 @@ public final class ServerRussianLocalizer {
     private static final Pattern FORMAT_PLACEHOLDER = Pattern.compile("%(?:(\\d+)\\$)?s");
     private static final Pattern RAW_LANG_KEY = Pattern.compile("^(?:item|block|fluid|entity|gas|material|gtceu|tfc)\\.[a-z0-9_.-]+$");
 
+    private static volatile int ruKeyCount = 0;
+    private static volatile int enKeyCount = 0;
     private static volatile Map<String, String> translations = Map.of();
 
     private ServerRussianLocalizer() {
@@ -69,23 +71,38 @@ public final class ServerRussianLocalizer {
             enSources += loadFromResourcePacksDir(resourcePacksDir, "/lang/en_us.json", loaded);
             enSources += loadFromAssetsDir(kubejsAssetsDir, "en_us.json", loaded);
             enSources += loadSpecificJsonFile(customLangDir.resolve("en_us.json"), loaded);
+            int enSize = loaded.size();
 
             // 2) Russian translations (override English wherever available)
-            ruSources += loadFromArchiveDir(modsDir, ".jar", "/lang/ru_ru.json", loaded);
-            ruSources += loadFromResourcePacksDir(resourcePacksDir, "/lang/ru_ru.json", loaded);
-            ruSources += loadFromAssetsDir(kubejsAssetsDir, "ru_ru.json", loaded);
-            ruSources += loadFromJsonDir(customLangDir, loaded);
+            Map<String, String> ruOnly = new HashMap<>(16384);
+            ruSources += loadFromArchiveDir(modsDir, ".jar", "/lang/ru_ru.json", ruOnly);
+            ruSources += loadFromResourcePacksDir(resourcePacksDir, "/lang/ru_ru.json", ruOnly);
+            ruSources += loadFromAssetsDir(kubejsAssetsDir, "ru_ru.json", ruOnly);
+            ruSources += loadFromJsonDir(customLangDir, ruOnly);
+            loaded.putAll(ruOnly);
+            enKeyCount = enSize;
+            ruKeyCount = ruOnly.size();
         } catch (Throwable t) {
             LOGGER.warn("Failed to load server-side Russian translations: {}", t.getMessage());
         }
 
         translations = loaded.isEmpty() ? Map.of() : Map.copyOf(loaded);
-        LOGGER.info("Loaded {} translation keys ({} ru_ru + {} en_us sources) in {} ms",
-                translations.size(), ruSources, enSources, System.currentTimeMillis() - start);
+        LOGGER.info("Loaded {} translation keys ({} ru keys / {} sources, {} en fallback keys / {} sources) in {} ms",
+                translations.size(), ruKeyCount, ruSources, enKeyCount, enSources, System.currentTimeMillis() - start);
     }
 
     public static void clear() {
         translations = Map.of();
+        ruKeyCount = 0;
+        enKeyCount = 0;
+    }
+
+    public static int getRuKeyCount() {
+        return ruKeyCount;
+    }
+
+    public static int getEnKeyCount() {
+        return enKeyCount;
     }
 
     public static int size() {

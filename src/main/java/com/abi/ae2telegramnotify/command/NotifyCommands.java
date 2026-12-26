@@ -2,11 +2,16 @@ package com.abi.ae2telegramnotify.command;
 
 import com.abi.ae2telegramnotify.Config;
 import com.abi.ae2telegramnotify.handler.CraftingDashboardManager;
+import com.abi.ae2telegramnotify.handler.CraftingStatsTracker;
+import com.abi.ae2telegramnotify.handler.CraftingStuckWatchdog;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
+import com.abi.ae2telegramnotify.telegram.ServerRussianLocalizer;
+import com.abi.ae2telegramnotify.telegram.TelegramBotPollingService;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -52,6 +57,17 @@ public final class NotifyCommands {
                 .then(Commands.literal("keep")
                         .then(Commands.argument("count", IntegerArgumentType.integer(0, 50))
                                 .executes(NotifyCommands::setKeepCount)))
+                .then(Commands.literal("mintime")
+                        .then(Commands.argument("seconds", IntegerArgumentType.integer(0, 86400))
+                                .executes(NotifyCommands::setMinTime)))
+                .then(Commands.literal("minamount")
+                        .then(Commands.argument("amount", LongArgumentType.longArg(1L))
+                                .executes(NotifyCommands::setMinAmount)))
+                .then(Commands.literal("lang")
+                        .then(Commands.argument("language", StringArgumentType.word())
+                                .executes(NotifyCommands::setLanguage)))
+                .then(Commands.literal("stats")
+                        .executes(NotifyCommands::showStats))
                 .then(Commands.literal("status")
                         .executes(NotifyCommands::statusSelf))
                 .then(Commands.literal("test")
@@ -383,6 +399,91 @@ public final class NotifyCommands {
         return 1;
     }
 
+    private static int setMinTime(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        if (store.getBinding(player.getUUID()) == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        int seconds = IntegerArgumentType.getInteger(ctx, "seconds");
+        store.setMinElapsedSeconds(player.getUUID(), seconds);
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Персональный мин. порог времени: " + seconds + " сек.",
+                "Personal min duration threshold: " + seconds + "s"
+        )).withStyle(ChatFormatting.AQUA), false);
+        return 1;
+    }
+
+    private static int setMinAmount(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        if (store.getBinding(player.getUUID()) == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        long amount = LongArgumentType.getLong(ctx, "amount");
+        store.setMinAmount(player.getUUID(), amount);
+        ctx.getSource().sendSuccess(() -> Component.literal(tr(
+                "Персональный мин. объём заказа: " + amount,
+                "Personal min order amount: " + amount
+        )).withStyle(ChatFormatting.AQUA), false);
+        return 1;
+    }
+
+    private static int setLanguage(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        PlayerTelegramStore store = PlayerTelegramStore.getInstance();
+        if (store.getBinding(player.getUUID()) == null) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Сначала привяжите Telegram через /aenotify link или /aenotify bind <chat_id>.",
+                    "Link Telegram first via /aenotify link or /aenotify bind <chat_id>."
+            )).withStyle(ChatFormatting.YELLOW));
+            return 0;
+        }
+        String langArg = StringArgumentType.getString(ctx, "language").trim().toLowerCase(java.util.Locale.ROOT);
+        if (!langArg.equals("ru") && !langArg.equals("en")) {
+            ctx.getSource().sendFailure(Component.literal(tr(
+                    "Доступные языки: ru или en.",
+                    "Available languages: ru or en."
+            )).withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        store.setLanguage(player.getUUID(), langArg);
+        CraftingDashboardManager.forceRefreshNextTick();
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                langArg.equals("ru") ? "Язык уведомлений: Русский (ru)." : "Notification language: English (en)."
+        ).withStyle(ChatFormatting.GREEN), false);
+        return 1;
+    }
+
+    private static int showStats(CommandContext<CommandSourceStack> ctx) {
+        CraftingStatsTracker.Snapshot s = CraftingStatsTracker.snapshot();
+        StringBuilder sb = new StringBuilder();
+        sb.append("=== AE2 Telegram Notify — ").append(tr("Статистика сессии", "Session Stats")).append(" ===\n");
+        sb.append(tr("Завершено: ", "Finished: ")).append(s.finished())
+                .append(" | ").append(tr("Отменено: ", "Cancelled: ")).append(s.cancelled())
+                .append(" | ").append(tr("Зависаний: ", "Stalled alerts: ")).append(s.stuckAlerts()).append('\n');
+        if (s.longestNanos() > 0 && !s.longestItem().isBlank()) {
+            sb.append(tr("Самый долгий: ", "Longest: ")).append(s.longestItem())
+                    .append(" (").append(TelegramMessageFormatter.formatTerminalDuration(s.longestNanos())).append(")\n");
+        }
+        if (!s.topItems().isEmpty()) {
+            sb.append(tr("Топ предметов:\n", "Top items:\n"));
+            for (var e : s.topItems()) {
+                sb.append(" • ").append(e.getKey()).append(" — ").append(e.getValue()).append('\n');
+            }
+        }
+        ctx.getSource().sendSuccess(() -> Component.literal(sb.toString().stripTrailing()).withStyle(ChatFormatting.AQUA), false);
+        return 1;
+    }
+
     private static int statusSelf(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
@@ -409,10 +510,20 @@ public final class NotifyCommands {
                     .append(offlineOnly ? tr("да", "yes") : tr("нет", "no")).append("\n");
             boolean dashEnabled = store.isEffectiveDashboardEnabled(player.getUUID(), Config.DASHBOARD_ENABLED.get());
             int keepCount = store.getEffectiveMaxVisibleNotifications(player.getUUID(), Config.MAX_VISIBLE_NOTIFICATIONS.get());
+            int minTime = store.getEffectiveMinElapsedSeconds(player.getUUID(), Config.MIN_ELAPSED_SECONDS.get());
+            long minAmt = store.getEffectiveMinAmount(player.getUUID(), Config.MIN_AMOUNT.get());
+            String lang = store.getEffectiveLanguage(player.getUUID(), Config.LANGUAGE.get());
             msg.append(tr("Панель ЦП: ", "CPU dashboard: "))
                     .append(dashEnabled ? tr("вкл", "on") : tr("выкл", "off")).append("\n");
             msg.append(tr("Хранить уведомлений: ", "Keep notifications: "))
-                    .append(keepCount == 0 ? tr("все", "all") : String.valueOf(keepCount));
+                    .append(keepCount == 0 ? tr("все", "all") : String.valueOf(keepCount)).append("\n");
+            msg.append(tr("Порог: ", "Threshold: ")).append(minTime).append("s / ×").append(minAmt)
+                    .append(" | ").append(tr("Язык: ", "Lang: ")).append(lang);
+            if (Config.QUIET_HOURS_ENABLED.get()) {
+                msg.append("\n").append(tr("Тихие часы: ", "Quiet hours: "))
+                        .append(Config.QUIET_HOURS_START.get()).append("–").append(Config.QUIET_HOURS_END.get())
+                        .append(Config.isQuietHoursActive() ? tr(" (сейчас активны)", " (active now)") : "");
+            }
         } else if (defaultChat != null && !defaultChat.isBlank()) {
             msg.append(tr(
                     "Персональный chat_id не задан (используется общий чат сервера).",
@@ -425,8 +536,32 @@ public final class NotifyCommands {
             ));
         }
 
-        ctx.getSource().sendSuccess(() -> Component.literal(msg.toString()).withStyle(ChatFormatting.AQUA), false);
+        MutableComponent output = Component.literal(msg.toString()).withStyle(ChatFormatting.AQUA);
+        if (binding != null) {
+            output.append(Component.literal("\n"))
+                    .append(actionBtn(tr("[Панель]", "[Dashboard]"), "/aenotify dashboard", ChatFormatting.GREEN))
+                    .append(Component.literal(" "))
+                    .append(actionBtn(tr("[Оффлайн]", "[Offline]"), "/aenotify offlineonly", ChatFormatting.YELLOW))
+                    .append(Component.literal(" "))
+                    .append(actionBtn("[1]", "/aenotify keep 1", ChatFormatting.GOLD))
+                    .append(Component.literal(" "))
+                    .append(actionBtn("[3]", "/aenotify keep 3", ChatFormatting.GOLD))
+                    .append(Component.literal(" "))
+                    .append(actionBtn("[5]", "/aenotify keep 5", ChatFormatting.GOLD))
+                    .append(Component.literal(" "))
+                    .append(actionBtn(tr("[Тест]", "[Test]"), "/aenotify test", ChatFormatting.LIGHT_PURPLE));
+        }
+
+        ctx.getSource().sendSuccess(() -> output, false);
         return 1;
+    }
+
+    private static MutableComponent actionBtn(String label, String command, ChatFormatting color) {
+        return Component.literal(label).withStyle(style -> style
+                .withColor(color)
+                .withUnderlined(true)
+                .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))
+                .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(command))));
     }
 
     private static int testSelf(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
@@ -598,7 +733,11 @@ public final class NotifyCommands {
                         + " | defaultThread=" + Config.DEFAULT_THREAD_ID.get()
                         + " | notifyOnCancel=" + Config.NOTIFY_ON_CANCEL.get()
                         + " | stuckAlertMin=" + Config.STUCK_ALERT_MINUTES.get()
+                        + " | activeStuck=" + CraftingStuckWatchdog.getActiveAlertCount()
                         + " | retryQueue=" + TelegramClient.getPendingRetryCount()
+                        + " | polling=" + TelegramBotPollingService.isActive()
+                        + " | quiet=" + Config.isQuietHoursActive()
+                        + " | langKeys=" + ServerRussianLocalizer.getRuKeyCount() + "ru/" + ServerRussianLocalizer.getEnKeyCount() + "en"
                         + " | proxy=" + Config.proxyConfig().describe()
                         + " | boundPlayers=" + count)
                 .withStyle(ChatFormatting.AQUA), false);

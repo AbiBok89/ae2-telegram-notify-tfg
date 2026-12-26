@@ -64,6 +64,7 @@ public final class TelegramClient {
                 msg.chatId(),
                 msg.messageThreadId(),
                 msg.htmlMessage(),
+                null,
                 msg.timeoutSeconds(),
                 msg.proxyConfig(),
                 msg.disableNotification(),
@@ -195,7 +196,7 @@ public final class TelegramClient {
             int timeoutSeconds,
             @Nullable ProxyConfig proxyConfig
     ) {
-        return sendMessageWithRetry(apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, timeoutSeconds, proxyConfig, false, true, true);
+        return sendMessageWithRetry(apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, null, timeoutSeconds, proxyConfig, false, true, true);
     }
 
     public static CompletableFuture<SendResult> sendMessageAsync(
@@ -208,7 +209,21 @@ public final class TelegramClient {
             @Nullable ProxyConfig proxyConfig,
             boolean disableNotification
     ) {
-        return sendMessageWithRetry(apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, timeoutSeconds, proxyConfig, disableNotification, true, true);
+        return sendMessageWithRetry(apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, null, timeoutSeconds, proxyConfig, disableNotification, true, true);
+    }
+
+    public static CompletableFuture<SendResult> sendMessageAsync(
+            String apiBaseUrl,
+            String botToken,
+            String chatId,
+            @Nullable Integer messageThreadId,
+            String htmlMessage,
+            @Nullable JsonObject replyMarkup,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig,
+            boolean disableNotification
+    ) {
+        return sendMessageWithRetry(apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, replyMarkup, timeoutSeconds, proxyConfig, disableNotification, true, true);
     }
 
     private static CompletableFuture<SendResult> sendMessageWithRetry(
@@ -217,6 +232,7 @@ public final class TelegramClient {
             String chatId,
             @Nullable Integer messageThreadId,
             String htmlMessage,
+            @Nullable JsonObject replyMarkup,
             int timeoutSeconds,
             @Nullable ProxyConfig proxyConfig,
             boolean disableNotification,
@@ -245,6 +261,9 @@ public final class TelegramClient {
         payload.addProperty("disable_web_page_preview", true);
         if (disableNotification) {
             payload.addProperty("disable_notification", true);
+        }
+        if (replyMarkup != null) {
+            payload.add("reply_markup", replyMarkup);
         }
         String jsonBody = payload.toString();
         int clampedTimeout = Math.max(2, timeoutSeconds);
@@ -290,7 +309,7 @@ public final class TelegramClient {
                 Executor delayed = CompletableFuture.delayedExecutor(delay, TimeUnit.SECONDS, executor);
                 return CompletableFuture.supplyAsync(() -> null, delayed)
                         .thenCompose(ignored -> sendMessageWithRetry(
-                                apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, timeoutSeconds, proxyConfig, disableNotification, false, allowQueueRetry));
+                                apiBaseUrl, botToken, chatId, messageThreadId, htmlMessage, replyMarkup, timeoutSeconds, proxyConfig, disableNotification, false, allowQueueRetry));
             }
             if (allowQueueRetry && TelegramRetryQueue.isRetryable(result)) {
                 TelegramRetryQueue queue = retryQueue;
@@ -320,12 +339,28 @@ public final class TelegramClient {
             int timeoutSeconds,
             @Nullable ProxyConfig proxyConfig
     ) {
+        return editMessageAsync(apiBaseUrl, botToken, chatId, messageId, htmlMessage, null, timeoutSeconds, proxyConfig);
+    }
+
+    public static CompletableFuture<SendResult> editMessageAsync(
+            String apiBaseUrl,
+            String botToken,
+            String chatId,
+            long messageId,
+            String htmlMessage,
+            @Nullable JsonObject replyMarkup,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
         JsonObject payload = new JsonObject();
         payload.addProperty("chat_id", chatId.trim());
         payload.addProperty("message_id", messageId);
         payload.addProperty("text", htmlMessage);
         payload.addProperty("parse_mode", "HTML");
         payload.addProperty("disable_web_page_preview", true);
+        if (replyMarkup != null) {
+            payload.add("reply_markup", replyMarkup);
+        }
         return postJsonMethodAsync(apiBaseUrl, botToken, "editMessageText", payload.toString(), timeoutSeconds, proxyConfig)
                 .thenApply(result -> {
                     if (!result.ok() && result.error() != null
@@ -334,6 +369,46 @@ public final class TelegramClient {
                     }
                     return result;
                 });
+    }
+
+    public static CompletableFuture<SendResult> answerCallbackQueryAsync(
+            String apiBaseUrl,
+            String botToken,
+            String callbackQueryId,
+            @Nullable String text,
+            boolean showAlert,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("callback_query_id", callbackQueryId);
+        if (text != null && !text.isBlank()) {
+            payload.addProperty("text", text);
+        }
+        if (showAlert) {
+            payload.addProperty("show_alert", true);
+        }
+        return postJsonMethodAsync(apiBaseUrl, botToken, "answerCallbackQuery", payload.toString(), timeoutSeconds, proxyConfig);
+    }
+
+    public static JsonObject buildInlineKeyboard(java.util.List<java.util.List<InlineButton>> rows) {
+        JsonArray keyboard = new JsonArray();
+        for (java.util.List<InlineButton> row : rows) {
+            if (row == null || row.isEmpty()) {
+                continue;
+            }
+            JsonArray rowArr = new JsonArray();
+            for (InlineButton btn : row) {
+                JsonObject obj = new JsonObject();
+                obj.addProperty("text", btn.text());
+                obj.addProperty("callback_data", btn.callbackData());
+                rowArr.add(obj);
+            }
+            keyboard.add(rowArr);
+        }
+        JsonObject markup = new JsonObject();
+        markup.add("inline_keyboard", keyboard);
+        return markup;
     }
 
     public static CompletableFuture<SendResult> deleteMessageAsync(
@@ -480,6 +555,168 @@ public final class TelegramClient {
             return new OptionalUsername(null, null);
         } catch (Exception e) {
             return new OptionalUsername(null, redactSecrets(e.getMessage()));
+        }
+    }
+
+    public static CompletableFuture<UpdatesResult> getUpdatesAsync(
+            String apiBaseUrl,
+            String botToken,
+            long offset,
+            int timeoutSeconds,
+            @Nullable ProxyConfig proxyConfig
+    ) {
+        if (!isConfigured(botToken)) {
+            return CompletableFuture.completedFuture(UpdatesResult.error(0, "Neither Telegram botToken nor apiKey is configured"));
+        }
+        ensureInitialized();
+        String normalizedBase = normalizeBaseUrl(apiBaseUrl);
+        String query = "limit=50&allowed_updates=%5B%22message%22%2C%22callback_query%22%5D";
+        if (offset > 0) {
+            query = "offset=" + offset + "&" + query;
+        }
+        URI uri = buildApiUri(normalizedBase, botToken, "getUpdates?" + query);
+        int clampedTimeout = Math.max(2, timeoutSeconds);
+        ProxyConfig effectiveProxy = proxyConfig != null ? proxyConfig : ProxyConfig.NONE;
+
+        if (effectiveProxy.isEnabled()) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    RawHttpResponse resp = executeViaProxy(uri, "GET", null, clampedTimeout, effectiveProxy);
+                    return parseUpdatesResponse(resp.statusCode(), resp.body());
+                } catch (Exception ex) {
+                    String safeMsg = redactSecrets(ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
+                    return UpdatesResult.error(0, safeMsg);
+                }
+            }, executor);
+        }
+
+        HttpRequest request = applyAuthHeader(HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofSeconds(clampedTimeout)))
+                .GET()
+                .build();
+
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
+                .thenApply(response -> parseUpdatesResponse(response.statusCode(), response.body()))
+                .exceptionally(ex -> {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String safeMsg = redactSecrets(cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName());
+                    return UpdatesResult.error(0, safeMsg);
+                });
+    }
+
+    static UpdatesResult parseUpdatesResponse(int statusCode, String body) {
+        if (statusCode == 409) {
+            return UpdatesResult.error(409, "HTTP 409 Conflict: webhook is active on this bot");
+        }
+        try {
+            JsonObject json = JsonParser.parseString(body).getAsJsonObject();
+            if (!json.has("ok") || !json.get("ok").getAsBoolean()) {
+                String desc = json.has("description") ? json.get("description").getAsString() : ("HTTP " + statusCode);
+                return UpdatesResult.error(statusCode, redactSecrets(desc));
+            }
+            JsonArray results = json.has("result") && json.get("result").isJsonArray()
+                    ? json.getAsJsonArray("result")
+                    : new JsonArray();
+
+            java.util.List<TelegramUpdate> parsed = new java.util.ArrayList<>(results.size());
+            long maxUpdateId = -1L;
+
+            for (int i = 0; i < results.size(); i++) {
+                JsonObject update = results.get(i).getAsJsonObject();
+                long updateId = update.has("update_id") ? update.get("update_id").getAsLong() : -1L;
+                if (updateId > maxUpdateId) {
+                    maxUpdateId = updateId;
+                }
+
+                if (update.has("callback_query") && update.get("callback_query").isJsonObject()) {
+                    JsonObject cq = update.getAsJsonObject("callback_query");
+                    String cqId = cq.has("id") ? cq.get("id").getAsString() : "";
+                    String data = cq.has("data") ? cq.get("data").getAsString() : "";
+                    String chatId = "";
+                    Integer threadId = null;
+                    long msgId = 0L;
+                    if (cq.has("message") && cq.get("message").isJsonObject()) {
+                        JsonObject msg = cq.getAsJsonObject("message");
+                        if (msg.has("message_id")) {
+                            msgId = msg.get("message_id").getAsLong();
+                        }
+                        if (msg.has("message_thread_id")) {
+                            threadId = msg.get("message_thread_id").getAsInt();
+                        }
+                        if (msg.has("chat") && msg.get("chat").isJsonObject()) {
+                            chatId = msg.getAsJsonObject("chat").get("id").getAsString();
+                        }
+                    }
+                    if (!cqId.isEmpty() && !chatId.isEmpty()) {
+                        parsed.add(new TelegramUpdate(updateId, null,
+                                new CallbackQuery(cqId, chatId, threadId, msgId, data)));
+                    }
+                } else if (update.has("message") && update.get("message").isJsonObject()) {
+                    JsonObject msg = update.getAsJsonObject("message");
+                    if (msg.has("text") && msg.has("chat") && msg.get("chat").isJsonObject()) {
+                        JsonObject chat = msg.getAsJsonObject("chat");
+                        String chatId = chat.get("id").getAsString();
+                        Integer threadId = msg.has("message_thread_id") ? msg.get("message_thread_id").getAsInt() : null;
+                        long msgDate = msg.has("date") ? msg.get("date").getAsLong() : 0L;
+                        String text = msg.get("text").getAsString();
+                        String label = extractChatLabel(chat);
+                        parsed.add(new TelegramUpdate(updateId,
+                                new IncomingMessage(chatId, threadId, msgDate, text, label), null));
+                    }
+                }
+            }
+
+            if (maxUpdateId >= 0) {
+                final long nextOffset = maxUpdateId + 1;
+                LAST_UPDATE_OFFSET.updateAndGet(current -> Math.max(current, nextOffset));
+            }
+
+            return UpdatesResult.ok(parsed);
+        } catch (Exception e) {
+            return UpdatesResult.error(statusCode, "Failed to parse Telegram updates: " + redactSecrets(e.getMessage()));
+        }
+    }
+
+    public record InlineButton(String text, String callbackData) {
+    }
+
+    public record IncomingMessage(
+            String chatId,
+            @Nullable Integer threadId,
+            long dateEpochSeconds,
+            String text,
+            String senderLabel
+    ) {
+    }
+
+    public record CallbackQuery(
+            String id,
+            String chatId,
+            @Nullable Integer threadId,
+            long messageId,
+            String data
+    ) {
+    }
+
+    public record TelegramUpdate(
+            long updateId,
+            @Nullable IncomingMessage message,
+            @Nullable CallbackQuery callbackQuery
+    ) {
+    }
+
+    public record UpdatesResult(
+            boolean ok,
+            int statusCode,
+            java.util.List<TelegramUpdate> updates,
+            @Nullable String error
+    ) {
+        public static UpdatesResult ok(java.util.List<TelegramUpdate> updates) {
+            return new UpdatesResult(true, 200, updates, null);
+        }
+
+        public static UpdatesResult error(int statusCode, String error) {
+            return new UpdatesResult(false, statusCode, java.util.List.of(), error);
         }
     }
 

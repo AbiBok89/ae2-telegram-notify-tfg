@@ -54,6 +54,61 @@ public final class CraftingStuckWatchdog {
         static final Field REMAINING_AMOUNT = findField(ExecutingCraftingJob.class, "remainingAmount");
         @Nullable
         static final Field SUSPENDED = findField(ExecutingCraftingJob.class, "suspended");
+        @Nullable
+        static final Field WAITING_FOR = findField(ExecutingCraftingJob.class, "waitingFor");
+    }
+
+    @Nullable
+    private static String describeFirstWaitingItem(ExecutingCraftingJob job, String language) {
+        if (JobFields.WAITING_FOR == null) {
+            return null;
+        }
+        try {
+            Object inv = JobFields.WAITING_FOR.get(job);
+            if (!(inv instanceof appeng.crafting.inv.ListCraftingInventory lci) || lci.list == null || lci.list.isEmpty()) {
+                return null;
+            }
+            appeng.api.stacks.AEKey bestKey = null;
+            long bestAmount = 0L;
+            for (var entry : lci.list) {
+                long amt = entry.getLongValue();
+                if (amt > bestAmount && entry.getKey() != null) {
+                    bestAmount = amt;
+                    bestKey = entry.getKey();
+                }
+            }
+            if (bestKey == null) {
+                return null;
+            }
+            String name = ServerRussianLocalizer.localize(bestKey.getDisplayName(), language);
+            String formatted = bestKey.formatAmount(bestAmount, AmountFormat.FULL);
+            return name + " ×\u00A0" + formatted;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static int getActiveAlertCount() {
+        return SENT_ALERTS.size();
+    }
+
+    public static com.google.gson.JsonObject buildCancelKeyboard(UUID craftingId, String language) {
+        boolean isRu = TelegramMessageFormatter.isRussian(language);
+        return TelegramClient.buildInlineKeyboard(List.of(
+                List.of(new TelegramClient.InlineButton(
+                        isRu ? "✕ Отменить крафт" : "✕ Cancel craft",
+                        "cancel:" + craftingId))
+        ));
+    }
+
+    public static com.google.gson.JsonObject buildConfirmCancelKeyboard(UUID craftingId, String language) {
+        boolean isRu = TelegramMessageFormatter.isRussian(language);
+        return TelegramClient.buildInlineKeyboard(List.of(
+                List.of(
+                        new TelegramClient.InlineButton(isRu ? "✓ Да, отменить" : "✓ Yes, cancel", "cancel_ok:" + craftingId),
+                        new TelegramClient.InlineButton(isRu ? "← Нет" : "← No", "cancel_no:" + craftingId)
+                )
+        ));
     }
 
     @Nullable
@@ -147,7 +202,7 @@ public final class CraftingStuckWatchdog {
             }
 
             long stallDurationMs = TRACKER.getStallDurationMs(jobKey, nowMs);
-            sendStuckAlert(jobKey, cluster, accessor, botToken, stallDurationMs, remainingAmount);
+            sendStuckAlert(jobKey, job, cluster, accessor, botToken, stallDurationMs, remainingAmount);
         } catch (Exception e) {
             LOGGER.error("Unexpected error in AE2 crafting stuck watchdog", e);
         }
@@ -272,6 +327,7 @@ public final class CraftingStuckWatchdog {
 
     private static void sendStuckAlert(
             Object jobKey,
+            ExecutingCraftingJob job,
             CraftingCPUCluster cluster,
             ExecutingCraftingJobAccessor accessor,
             String botToken,
@@ -341,14 +397,16 @@ public final class CraftingStuckWatchdog {
             formattedAmount = formattedRemaining + " / " + formattedAmount;
         }
 
-        String itemName = ServerRussianLocalizer.localize(finalOutput.what().getDisplayName(), Config.LANGUAGE.get());
+        String language = store.getEffectiveLanguage(playerUuid, Config.LANGUAGE.get());
+        String itemName = ServerRussianLocalizer.localize(finalOutput.what().getDisplayName(), language);
+        String waitingHint = describeFirstWaitingItem(job, language);
         Component cpuNameComponent = cluster.getName();
         String cpuName = cpuNameComponent != null ? cpuNameComponent.getString() : null;
         String dimensionId = serverLevel.dimension().location().toString();
         boolean cpuActive = cluster.isActive();
 
         String message = formatStuckMessage(
-                Config.LANGUAGE.get(),
+                language,
                 itemName,
                 formattedAmount,
                 playerName,
@@ -358,7 +416,8 @@ public final class CraftingStuckWatchdog {
                 cpuActive,
                 Config.INCLUDE_CPU_NAME.get(),
                 Config.INCLUDE_DURATION.get(),
-                Config.INCLUDE_DIMENSION.get()
+                Config.INCLUDE_DIMENSION.get(),
+                waitingHint
         );
 
         PlayerTelegramStore.ResolvedTarget target = targetOpt.get();
@@ -373,20 +432,25 @@ public final class CraftingStuckWatchdog {
         String apiBaseUrl = Config.API_BASE_URL.get();
         int timeout = Config.REQUEST_TIMEOUT_SECONDS.get();
         TelegramClient.ProxyConfig proxy = Config.proxyConfig();
-        boolean disableNotification = Config.DISABLE_NOTIFICATION.get();
+        boolean disableNotification = Config.shouldDisableNotification();
+        com.google.gson.JsonObject cancelMarkup = (Config.ENABLE_BOT_POLLING.get() && jobKey instanceof UUID craftingUuid)
+                ? buildCancelKeyboard(craftingUuid, language)
+                : null;
+
+        CraftingStatsTracker.recordStuckAlert();
 
         NotificationBatcher.TargetKey batchTarget = new NotificationBatcher.TargetKey(target.chatId(), target.threadId());
         PlayerTelegramStore.StuckAlertRef existing = findLatestAlertForTarget(jobKey, targetKey);
         if (existing != null) {
             TelegramClient.editMessageAsync(
-                    apiBaseUrl, botToken, existing.chatId(), existing.messageId(), message, timeout, proxy
+                    apiBaseUrl, botToken, existing.chatId(), existing.messageId(), message, cancelMarkup, timeout, proxy
             ).thenAccept(editRes -> {
                 if (editRes.ok()) {
                     CraftingDashboardManager.recordNotification(batchTarget, existing.messageId(), effectiveMax);
                 } else if (CraftingDashboardManager.shouldRecreateDashboard(editRes)) {
                     removeSingleAlertRef(jobKey, existing, store);
                     sendNewStuckAlert(jobKey, store, playerUuid, playerName, personalBinding,
-                            batchTarget, apiBaseUrl, botToken, message, timeout, proxy, disableNotification, effectiveMax);
+                            batchTarget, apiBaseUrl, botToken, message, cancelMarkup, timeout, proxy, disableNotification, effectiveMax);
                 } else {
                     String safeError = TelegramClient.redactSecrets(editRes.error());
                     LOGGER.warn("Failed to update AE2 stuck alert messageId={} for player={}: {}",
@@ -397,7 +461,7 @@ public final class CraftingStuckWatchdog {
         }
 
         sendNewStuckAlert(jobKey, store, playerUuid, playerName, personalBinding,
-                batchTarget, apiBaseUrl, botToken, message, timeout, proxy, disableNotification, effectiveMax);
+                batchTarget, apiBaseUrl, botToken, message, cancelMarkup, timeout, proxy, disableNotification, effectiveMax);
     }
 
     private static void sendNewStuckAlert(
@@ -410,6 +474,7 @@ public final class CraftingStuckWatchdog {
             String apiBaseUrl,
             String botToken,
             String message,
+            @Nullable com.google.gson.JsonObject replyMarkup,
             int timeout,
             TelegramClient.ProxyConfig proxy,
             boolean disableNotification,
@@ -421,6 +486,7 @@ public final class CraftingStuckWatchdog {
                 target.chatId(),
                 target.threadId(),
                 message,
+                replyMarkup,
                 timeout,
                 proxy,
                 disableNotification
@@ -457,6 +523,24 @@ public final class CraftingStuckWatchdog {
             boolean includeDuration,
             boolean includeDimension
     ) {
+        return formatStuckMessage(language, itemName, formattedAmount, playerName, cpuName,
+                stallDurationMs, dimensionId, cpuActive, includeCpuName, includeDuration, includeDimension, null);
+    }
+
+    public static String formatStuckMessage(
+            String language,
+            String itemName,
+            String formattedAmount,
+            String playerName,
+            @Nullable String cpuName,
+            long stallDurationMs,
+            @Nullable String dimensionId,
+            boolean cpuActive,
+            boolean includeCpuName,
+            boolean includeDuration,
+            boolean includeDimension,
+            @Nullable String waitingHint
+    ) {
         boolean isRu = TelegramMessageFormatter.isRussian(language);
         long stallNanos = Math.max(0L, stallDurationMs) * 1_000_000L;
         int width = 9;
@@ -465,6 +549,9 @@ public final class CraftingStuckWatchdog {
         TelegramMessageFormatter.appendRow(table, isRu ? "Предмет" : "Item", width, itemName);
         table.append(TelegramMessageFormatter.MOBILE_DIVIDER).append('\n');
         TelegramMessageFormatter.appendRow(table, isRu ? "Осталось" : "Remaining", width, formattedAmount);
+        if (waitingHint != null && !waitingHint.isBlank()) {
+            TelegramMessageFormatter.appendRow(table, isRu ? "Ожидает" : "Waiting", width, waitingHint);
+        }
         if (includeDuration && stallNanos > 0) {
             TelegramMessageFormatter.appendRow(table, isRu ? "Простой" : "Stalled", width,
                     TelegramMessageFormatter.formatTerminalDuration(stallNanos));

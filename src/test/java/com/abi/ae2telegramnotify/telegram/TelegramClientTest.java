@@ -321,6 +321,49 @@ class TelegramClientTest {
         assertTrue(delRes.ok());
     }
 
+    @Test
+    void buildsInlineKeyboardAndParsesMessageAndCallbackUpdates() {
+        JsonObject kb = TelegramClient.buildInlineKeyboard(java.util.List.of(
+                java.util.List.of(new TelegramClient.InlineButton("↻ Обновить", "dash:refresh"))
+        ));
+        assertTrue(kb.has("inline_keyboard"));
+        assertEquals("dash:refresh", kb.getAsJsonArray("inline_keyboard")
+                .get(0).getAsJsonArray().get(0).getAsJsonObject().get("callback_data").getAsString());
+
+        String json = """
+                {
+                  "ok": true,
+                  "result": [
+                    {
+                      "update_id": 100,
+                      "message": {
+                        "date": 1700000000,
+                        "text": "/cpus",
+                        "chat": { "id": 12345, "username": "abi" }
+                      }
+                    },
+                    {
+                      "update_id": 101,
+                      "callback_query": {
+                        "id": "cb-1",
+                        "data": "dash:refresh",
+                        "message": {
+                          "message_id": 77,
+                          "chat": { "id": 12345 }
+                        }
+                      }
+                    }
+                  ]
+                }
+                """;
+        TelegramClient.UpdatesResult parsed = TelegramClient.parseUpdatesResponse(200, json);
+        assertTrue(parsed.ok());
+        assertEquals(2, parsed.updates().size());
+        assertEquals("/cpus", parsed.updates().get(0).message().text());
+        assertEquals("dash:refresh", parsed.updates().get(1).callbackQuery().data());
+        assertEquals(77L, parsed.updates().get(1).callbackQuery().messageId());
+    }
+
     private static void handleSingleSocks5Client(
             ServerSocket socksServer,
             String expectedUser,
