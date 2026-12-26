@@ -139,4 +139,28 @@ class CraftingStuckWatchdogTest {
         assertTrue(enActive.contains("CHECK RESOURCES"));
         assertFalse(enActive.contains("minecraft:overworld"));
     }
+
+    @Test
+    void tracksPersistsAndRemovesStuckAlertRefs() {
+        CraftingStuckWatchdog.clearAll();
+        UUID jobId = UUID.randomUUID();
+        var ref1 = new com.abi.ae2telegramnotify.storage.PlayerTelegramStore.StuckAlertRef("123", null, 10L);
+        var ref2 = new com.abi.ae2telegramnotify.storage.PlayerTelegramStore.StuckAlertRef("123", null, 11L);
+
+        CraftingStuckWatchdog.recordAlertRef(jobId, ref1, null);
+        assertEquals(ref1, CraftingStuckWatchdog.findLatestAlertForTarget(jobId, "123"));
+
+        CraftingStuckWatchdog.recordAlertRef(jobId, ref2, null);
+        assertEquals(ref2, CraftingStuckWatchdog.findLatestAlertForTarget(jobId, "123"));
+
+        CraftingStuckWatchdog.removeSingleAlertRef(jobId, ref2, null);
+        assertEquals(ref1, CraftingStuckWatchdog.findLatestAlertForTarget(jobId, "123"));
+
+        var taken = CraftingStuckWatchdog.takeSentAlerts(null);
+        assertTrue(taken.isEmpty());
+
+        var removed = CraftingStuckWatchdog.removeAlertRefs(jobId, null);
+        assertEquals(java.util.List.of(ref1), removed);
+        assertNull(CraftingStuckWatchdog.findLatestAlertForTarget(jobId, "123"));
+    }
 }

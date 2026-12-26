@@ -119,5 +119,16 @@ class PlayerTelegramStoreTest {
         assertFalse(store.toggleDashboardEnabled(uuid, true));
         assertTrue(store.setMaxVisibleNotifications(uuid, 5));
         assertEquals(5, store.getEffectiveMaxVisibleNotifications(uuid, 3));
+
+        // Stuck alert refs persist cleanly alongside other state
+        String craftingId = UUID.randomUUID().toString();
+        PlayerTelegramStore.StuckAlertRef ref = new PlayerTelegramStore.StuckAlertRef("12345", null, 777L);
+        store.saveStuckAlertMessages(craftingId, java.util.List.of(ref));
+        assertEquals(98765L, store.loadUpdateOffset());
+        assertEquals(555L, store.loadDashboardMessageIds().get("12345"));
+        assertEquals(java.util.List.of(ref), store.loadStuckAlertMessages().get(craftingId));
+
+        store.saveStuckAlertMessages(craftingId, java.util.List.of());
+        assertNull(store.loadStuckAlertMessages().get(craftingId));
     }
 }

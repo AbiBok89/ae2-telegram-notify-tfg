@@ -249,6 +249,7 @@ public final class CraftingDashboardManager {
         List<Long> toDelete;
         List<Long> snapshot;
         synchronized (ids) {
+            ids.remove(messageId);
             ids.add(messageId);
             toDelete = trimMessageIds(ids, maxKeep);
             snapshot = new ArrayList<>(ids);

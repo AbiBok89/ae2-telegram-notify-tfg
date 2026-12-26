@@ -9,6 +9,8 @@ import appeng.me.service.CraftingService;
 import com.abi.ae2telegramnotify.handler.CraftingCompletionHandler;
 import com.abi.ae2telegramnotify.handler.CraftingDashboardManager;
 import com.abi.ae2telegramnotify.handler.CraftingStuckWatchdog;
+import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
+import java.util.List;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -55,11 +57,11 @@ public abstract class CraftingCpuLogicMixin {
             CallbackInfo ci
     ) {
         if (status == CraftingJobStatusPacket.Status.FINISHED) {
-            CraftingStuckWatchdog.clearJob(job);
-            CraftingCompletionHandler.handleJobStatus(this.cluster, job, false);
+            List<PlayerTelegramStore.StuckAlertRef> stuckAlerts = CraftingStuckWatchdog.takeSentAlerts(job);
+            CraftingCompletionHandler.handleJobStatus(this.cluster, job, false, stuckAlerts);
         } else if (status == CraftingJobStatusPacket.Status.CANCELLED) {
-            CraftingStuckWatchdog.clearJob(job);
-            CraftingCompletionHandler.handleJobStatus(this.cluster, job, true);
+            List<PlayerTelegramStore.StuckAlertRef> stuckAlerts = CraftingStuckWatchdog.takeSentAlerts(job);
+            CraftingCompletionHandler.handleJobStatus(this.cluster, job, true, stuckAlerts);
         }
     }
 }

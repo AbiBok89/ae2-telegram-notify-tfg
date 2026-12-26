@@ -47,6 +47,7 @@ public class Ae2TelegramNotifyMod {
         PlayerTelegramStore store = PlayerTelegramStore.getInstance();
         store.load();
         CraftingDashboardManager.loadState(store);
+        CraftingStuckWatchdog.loadState(store);
         long savedOffset = store.loadUpdateOffset();
         if (savedOffset > 0) {
             TelegramClient.setLastUpdateOffset(savedOffset);

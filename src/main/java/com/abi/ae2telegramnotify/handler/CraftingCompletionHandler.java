@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -40,15 +41,32 @@ public final class CraftingCompletionHandler {
     }
 
     public static void handleJobFinished(CraftingCPUCluster cluster, ExecutingCraftingJob job) {
-        handleJobStatus(cluster, job, false);
+        handleJobStatus(cluster, job, false, List.of());
     }
 
     public static void handleJobStatus(CraftingCPUCluster cluster, ExecutingCraftingJob job, boolean cancelled) {
+        handleJobStatus(cluster, job, cancelled, List.of());
+    }
+
+    public static void handleJobStatus(
+            CraftingCPUCluster cluster,
+            ExecutingCraftingJob job,
+            boolean cancelled,
+            @Nullable List<PlayerTelegramStore.StuckAlertRef> stuckAlerts
+    ) {
+        List<PlayerTelegramStore.StuckAlertRef> alerts = stuckAlerts != null ? stuckAlerts : List.of();
         try {
             if (!Config.ENABLED.get()) {
                 return;
             }
             if (cancelled && !Config.NOTIFY_ON_CANCEL.get()) {
+                if (!alerts.isEmpty()) {
+                    Config.syncApiKey();
+                    if (Config.isBotConfigured()) {
+                        deleteAlertMessages(alerts, Config.API_BASE_URL.get(), Config.BOT_TOKEN.get(),
+                                Config.REQUEST_TIMEOUT_SECONDS.get(), Config.proxyConfig());
+                    }
+                }
                 return;
             }
 
@@ -98,19 +116,19 @@ public final class CraftingCompletionHandler {
             }
 
             long amount = finalOutput.amount();
-            if (amount < Config.MIN_AMOUNT.get()) {
+            if (amount < Config.MIN_AMOUNT.get() && alerts.isEmpty()) {
                 return;
             }
 
             String itemId = finalOutput.what().getId().toString();
-            if (!shouldNotifyItem(itemId, Config.ITEM_WHITELIST.get(), Config.ITEM_BLACKLIST.get())) {
+            if (!shouldNotifyItem(itemId, Config.ITEM_WHITELIST.get(), Config.ITEM_BLACKLIST.get()) && alerts.isEmpty()) {
                 return;
             }
 
             ElapsedTimeTracker tracker = accessor.ae2tg$getTimeTracker();
             long elapsedNanos = tracker != null ? Math.max(0L, tracker.getElapsedTime()) : 0L;
             long minElapsedNanos = Config.MIN_ELAPSED_SECONDS.get() * 1_000_000_000L;
-            if (!cancelled && elapsedNanos < minElapsedNanos) {
+            if (!cancelled && elapsedNanos < minElapsedNanos && alerts.isEmpty()) {
                 return;
             }
 
@@ -139,6 +157,27 @@ public final class CraftingCompletionHandler {
                     && store.getBinding(playerUuid).enabled;
 
             NotificationBatcher.TargetKey key = new NotificationBatcher.TargetKey(target.chatId(), target.threadId());
+            if (!alerts.isEmpty()) {
+                int globalMax = Config.MAX_VISIBLE_NOTIFICATIONS.get();
+                int effectiveMax = personalBinding
+                        ? store.getEffectiveMaxVisibleNotifications(playerUuid, globalMax)
+                        : globalMax;
+                String statusMessage = cancelled
+                        ? TelegramMessageFormatter.formatCancelledMessage(
+                        Config.LANGUAGE.get(), itemName, formattedAmount, playerName, cpuName,
+                        elapsedNanos, dimensionId, Config.INCLUDE_CPU_NAME.get(),
+                        Config.INCLUDE_DURATION.get(), Config.INCLUDE_DIMENSION.get())
+                        : TelegramMessageFormatter.formatCompletionMessage(
+                        Config.LANGUAGE.get(), itemName, formattedAmount, playerName, cpuName,
+                        elapsedNanos, dimensionId, Config.INCLUDE_CPU_NAME.get(),
+                        Config.INCLUDE_DURATION.get(), Config.INCLUDE_DIMENSION.get());
+                replaceStuckAlertsWithStatus(
+                        key, alerts, statusMessage, botToken, playerUuid, playerName,
+                        personalBinding, effectiveMax, store
+                );
+                return;
+            }
+
             NotificationBatcher.BatchEntry entry = new NotificationBatcher.BatchEntry(
                     playerUuid,
                     playerName,
@@ -153,6 +192,118 @@ public final class CraftingCompletionHandler {
             BATCHER.enqueue(key, entry, Config.BATCH_WINDOW_SECONDS.get());
         } catch (Exception e) {
             LOGGER.error("Unexpected error handling AE2 crafting completion", e);
+        }
+    }
+
+    private static void replaceStuckAlertsWithStatus(
+            NotificationBatcher.TargetKey target,
+            List<PlayerTelegramStore.StuckAlertRef> alerts,
+            String statusMessage,
+            String botToken,
+            UUID playerUuid,
+            String playerName,
+            boolean personalBinding,
+            int effectiveMax,
+            PlayerTelegramStore store
+    ) {
+        String apiBaseUrl = Config.API_BASE_URL.get();
+        int timeout = Config.REQUEST_TIMEOUT_SECONDS.get();
+        TelegramClient.ProxyConfig proxy = Config.proxyConfig();
+        String targetKey = target.formatDisplay();
+
+        PlayerTelegramStore.StuckAlertRef toEdit = null;
+        List<PlayerTelegramStore.StuckAlertRef> toDelete = new ArrayList<>();
+        for (int i = alerts.size() - 1; i >= 0; i--) {
+            PlayerTelegramStore.StuckAlertRef ref = alerts.get(i);
+            if (toEdit == null && ref.targetKey().equals(targetKey) && ref.messageId() > 0L) {
+                toEdit = ref;
+            } else {
+                toDelete.add(ref);
+            }
+        }
+
+        if (!toDelete.isEmpty()) {
+            deleteAlertMessages(toDelete, apiBaseUrl, botToken, timeout, proxy);
+        }
+
+        if (toEdit == null) {
+            sendFreshCompletionMessage(target, statusMessage, botToken, playerUuid, playerName,
+                    personalBinding, effectiveMax, store, apiBaseUrl, timeout, proxy);
+            return;
+        }
+
+        final PlayerTelegramStore.StuckAlertRef editRef = toEdit;
+        TelegramClient.editMessageAsync(
+                apiBaseUrl, botToken, editRef.chatId(), editRef.messageId(), statusMessage, timeout, proxy
+        ).thenAccept(editRes -> {
+            if (editRes.ok()) {
+                CraftingDashboardManager.recordNotification(target, editRef.messageId(), effectiveMax);
+                CraftingDashboardManager.forceRefreshNextTick();
+            } else if (CraftingDashboardManager.shouldRecreateDashboard(editRes)) {
+                // Old stuck alert was deleted (e.g. by user or by keep limit) — send fresh status message
+                sendFreshCompletionMessage(target, statusMessage, botToken, playerUuid, playerName,
+                        personalBinding, effectiveMax, store, apiBaseUrl, timeout, proxy);
+            } else {
+                String safeError = TelegramClient.redactSecrets(editRes.error());
+                LOGGER.warn("Failed to replace stuck alert messageId={} for player={}: {}",
+                        editRef.messageId(), playerName, safeError);
+                if (editRes.statusCode() == 403 && personalBinding && store.setEnabled(playerUuid, false)) {
+                    LOGGER.warn("Auto-paused Telegram notifications for player={} (HTTP 403: bot blocked or chat inaccessible)",
+                            playerName);
+                }
+            }
+        });
+    }
+
+    private static void sendFreshCompletionMessage(
+            NotificationBatcher.TargetKey target,
+            String statusMessage,
+            String botToken,
+            UUID playerUuid,
+            String playerName,
+            boolean personalBinding,
+            int effectiveMax,
+            PlayerTelegramStore store,
+            String apiBaseUrl,
+            int timeout,
+            TelegramClient.ProxyConfig proxy
+    ) {
+        TelegramClient.sendMessageAsync(
+                apiBaseUrl, botToken, target.chatId(), target.threadId(), statusMessage,
+                timeout, proxy, Config.DISABLE_NOTIFICATION.get()
+        ).thenAccept(result -> {
+            if (!result.ok()) {
+                String safeError = TelegramClient.redactSecrets(result.error());
+                LOGGER.warn("Failed to deliver AE2 Telegram notification to target={} for player={}: {}",
+                        target.formatDisplay(), playerName, safeError);
+                if (result.statusCode() == 403 && personalBinding && store.setEnabled(playerUuid, false)) {
+                    LOGGER.warn("Auto-paused Telegram notifications for player={} (HTTP 403: bot blocked or chat inaccessible)",
+                            playerName);
+                }
+            } else {
+                CraftingDashboardManager.recordNotification(target, result.messageId(), effectiveMax);
+                CraftingDashboardManager.forceRefreshNextTick();
+            }
+        });
+    }
+
+    private static void deleteAlertMessages(
+            List<PlayerTelegramStore.StuckAlertRef> alerts,
+            String apiBaseUrl,
+            String botToken,
+            int timeout,
+            TelegramClient.ProxyConfig proxy
+    ) {
+        for (PlayerTelegramStore.StuckAlertRef ref : alerts) {
+            if (ref.messageId() > 0L) {
+                TelegramClient.deleteMessageAsync(apiBaseUrl, botToken, ref.chatId(), ref.messageId(), timeout, proxy)
+                        .thenAccept(res -> {
+                            if (!res.ok() && res.statusCode() != 400) {
+                                LOGGER.debug("Failed to delete old stuck alert {}: {}",
+                                        ref.messageId(), TelegramClient.redactSecrets(res.error()));
+                            }
+                        });
+            }
         }
     }
 

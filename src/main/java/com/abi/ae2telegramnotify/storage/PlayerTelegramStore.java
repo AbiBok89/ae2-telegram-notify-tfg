@@ -248,6 +248,35 @@ public class PlayerTelegramStore {
         writeState(state);
     }
 
+    public Map<String, java.util.List<StuckAlertRef>> loadStuckAlertMessages() {
+        StateData state = readState();
+        Map<String, java.util.List<StuckAlertRef>> copy = new LinkedHashMap<>();
+        if (state.stuckAlertMessages != null) {
+            for (var e : state.stuckAlertMessages.entrySet()) {
+                if (e.getValue() != null && !e.getValue().isEmpty()) {
+                    copy.put(e.getKey(), new java.util.ArrayList<>(e.getValue()));
+                }
+            }
+        }
+        return copy;
+    }
+
+    public synchronized void saveStuckAlertMessages(String craftingId, @Nullable java.util.List<StuckAlertRef> refs) {
+        if (craftingId == null || craftingId.isBlank()) {
+            return;
+        }
+        StateData state = readState();
+        if (state.stuckAlertMessages == null) {
+            state.stuckAlertMessages = new LinkedHashMap<>();
+        }
+        if (refs == null || refs.isEmpty()) {
+            state.stuckAlertMessages.remove(craftingId);
+        } else {
+            state.stuckAlertMessages.put(craftingId, new java.util.ArrayList<>(refs));
+        }
+        writeState(state);
+    }
+
     private StateData readState() {
         Path statePath = getStatePath();
         if (!Files.exists(statePath)) {
@@ -266,6 +295,9 @@ public class PlayerTelegramStore {
                 }
                 if (loaded.recentNotificationIds == null) {
                     loaded.recentNotificationIds = new LinkedHashMap<>();
+                }
+                if (loaded.stuckAlertMessages == null) {
+                    loaded.stuckAlertMessages = new LinkedHashMap<>();
                 }
                 return loaded;
             }
@@ -302,6 +334,13 @@ public class PlayerTelegramStore {
         long lastUpdateOffset = 0L;
         Map<String, Long> dashboardMessages = new LinkedHashMap<>();
         Map<String, java.util.List<Long>> recentNotificationIds = new LinkedHashMap<>();
+        Map<String, java.util.List<StuckAlertRef>> stuckAlertMessages = new LinkedHashMap<>();
+    }
+
+    public record StuckAlertRef(String chatId, @Nullable Integer threadId, long messageId) {
+        public String targetKey() {
+            return threadId != null && threadId > 0 ? chatId + ":" + threadId : chatId;
+        }
     }
 
     private Path getStatePath() {

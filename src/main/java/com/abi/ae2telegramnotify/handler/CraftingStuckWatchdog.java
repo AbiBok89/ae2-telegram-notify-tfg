@@ -10,6 +10,7 @@ import appeng.me.cluster.implementations.CraftingCPUCluster;
 import com.abi.ae2telegramnotify.Config;
 import com.abi.ae2telegramnotify.mixin.ExecutingCraftingJobAccessor;
 import com.abi.ae2telegramnotify.storage.PlayerTelegramStore;
+import com.abi.ae2telegramnotify.telegram.NotificationBatcher;
 import com.abi.ae2telegramnotify.telegram.ServerRussianLocalizer;
 import com.abi.ae2telegramnotify.telegram.TelegramClient;
 import com.abi.ae2telegramnotify.telegram.TelegramMessageFormatter;
@@ -24,6 +25,9 @@ import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nullable;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,6 +43,7 @@ public final class CraftingStuckWatchdog {
     static final long INACTIVE_TTL_MS = 30 * 60_000L;
 
     private static final ProgressTracker TRACKER = new ProgressTracker();
+    private static final Map<Object, List<PlayerTelegramStore.StuckAlertRef>> SENT_ALERTS = new ConcurrentHashMap<>();
 
     // Optional AE2 fields resolved lazily via reflection holder for compatibility across AE2 15.4.x/15.5.x-uelm
     // and to avoid loading AE2 classes during pure unit tests.
@@ -142,10 +147,109 @@ public final class CraftingStuckWatchdog {
             }
 
             long stallDurationMs = TRACKER.getStallDurationMs(jobKey, nowMs);
-            sendStuckAlert(cluster, accessor, botToken, stallDurationMs, remainingAmount);
+            sendStuckAlert(jobKey, cluster, accessor, botToken, stallDurationMs, remainingAmount);
         } catch (Exception e) {
             LOGGER.error("Unexpected error in AE2 crafting stuck watchdog", e);
         }
+    }
+
+    public static void loadState(PlayerTelegramStore store) {
+        SENT_ALERTS.clear();
+        for (var entry : store.loadStuckAlertMessages().entrySet()) {
+            try {
+                UUID craftingId = UUID.fromString(entry.getKey());
+                SENT_ALERTS.put(craftingId, Collections.synchronizedList(new ArrayList<>(entry.getValue())));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+    }
+
+    public static List<PlayerTelegramStore.StuckAlertRef> takeSentAlerts(@Nullable ExecutingCraftingJob job) {
+        if (job == null) {
+            return List.of();
+        }
+        try {
+            Object jobKey = resolveJobKey(job);
+            TRACKER.clear(jobKey);
+            return removeAlertRefs(jobKey, PlayerTelegramStore.getInstance());
+        } catch (Exception e) {
+            LOGGER.debug("Failed to take sent stuck alerts for job", e);
+            return List.of();
+        }
+    }
+
+    static List<PlayerTelegramStore.StuckAlertRef> removeAlertRefs(Object jobKey, @Nullable PlayerTelegramStore store) {
+        List<PlayerTelegramStore.StuckAlertRef> removed = SENT_ALERTS.remove(jobKey);
+        if (store != null && jobKey instanceof UUID uuid) {
+            store.saveStuckAlertMessages(uuid.toString(), List.of());
+        }
+        if (removed == null || removed.isEmpty()) {
+            return List.of();
+        }
+        synchronized (removed) {
+            return new ArrayList<>(removed);
+        }
+    }
+
+    static void recordAlertRef(
+            Object jobKey,
+            PlayerTelegramStore.StuckAlertRef ref,
+            @Nullable PlayerTelegramStore store
+    ) {
+        List<PlayerTelegramStore.StuckAlertRef> list = SENT_ALERTS.computeIfAbsent(
+                jobKey, k -> Collections.synchronizedList(new ArrayList<>()));
+        List<PlayerTelegramStore.StuckAlertRef> snapshot;
+        synchronized (list) {
+            list.removeIf(existing -> existing.messageId() == ref.messageId()
+                    && existing.targetKey().equals(ref.targetKey()));
+            list.add(ref);
+            snapshot = new ArrayList<>(list);
+        }
+        if (store != null && jobKey instanceof UUID uuid) {
+            store.saveStuckAlertMessages(uuid.toString(), snapshot);
+        }
+    }
+
+    static void removeSingleAlertRef(
+            Object jobKey,
+            PlayerTelegramStore.StuckAlertRef ref,
+            @Nullable PlayerTelegramStore store
+    ) {
+        List<PlayerTelegramStore.StuckAlertRef> list = SENT_ALERTS.get(jobKey);
+        if (list == null) {
+            return;
+        }
+        List<PlayerTelegramStore.StuckAlertRef> snapshot;
+        synchronized (list) {
+            list.removeIf(existing -> existing.messageId() == ref.messageId()
+                    && existing.targetKey().equals(ref.targetKey()));
+            if (list.isEmpty()) {
+                SENT_ALERTS.remove(jobKey, list);
+                snapshot = List.of();
+            } else {
+                snapshot = new ArrayList<>(list);
+            }
+        }
+        if (store != null && jobKey instanceof UUID uuid) {
+            store.saveStuckAlertMessages(uuid.toString(), snapshot);
+        }
+    }
+
+    @Nullable
+    static PlayerTelegramStore.StuckAlertRef findLatestAlertForTarget(Object jobKey, String targetKey) {
+        List<PlayerTelegramStore.StuckAlertRef> list = SENT_ALERTS.get(jobKey);
+        if (list == null) {
+            return null;
+        }
+        synchronized (list) {
+            for (int i = list.size() - 1; i >= 0; i--) {
+                PlayerTelegramStore.StuckAlertRef ref = list.get(i);
+                if (ref.targetKey().equals(targetKey)) {
+                    return ref;
+                }
+            }
+        }
+        return null;
     }
 
     public static void clearJob(@Nullable ExecutingCraftingJob job) {
@@ -153,7 +257,9 @@ public final class CraftingStuckWatchdog {
             return;
         }
         try {
-            TRACKER.clear(resolveJobKey(job));
+            Object jobKey = resolveJobKey(job);
+            TRACKER.clear(jobKey);
+            removeAlertRefs(jobKey, PlayerTelegramStore.getInstance());
         } catch (Exception e) {
             LOGGER.debug("Failed to clear stuck watchdog state for job", e);
         }
@@ -161,9 +267,11 @@ public final class CraftingStuckWatchdog {
 
     public static void clearAll() {
         TRACKER.clearAll();
+        SENT_ALERTS.clear();
     }
 
     private static void sendStuckAlert(
+            Object jobKey,
             CraftingCPUCluster cluster,
             ExecutingCraftingJobAccessor accessor,
             String botToken,
@@ -254,18 +362,68 @@ public final class CraftingStuckWatchdog {
         );
 
         PlayerTelegramStore.ResolvedTarget target = targetOpt.get();
+        String targetKey = target.formatDisplay();
         boolean personalBinding = store.getBinding(playerUuid) != null
                 && store.getBinding(playerUuid).enabled;
+        int globalMax = Config.MAX_VISIBLE_NOTIFICATIONS.get();
+        int effectiveMax = personalBinding
+                ? store.getEffectiveMaxVisibleNotifications(playerUuid, globalMax)
+                : globalMax;
 
+        String apiBaseUrl = Config.API_BASE_URL.get();
+        int timeout = Config.REQUEST_TIMEOUT_SECONDS.get();
+        TelegramClient.ProxyConfig proxy = Config.proxyConfig();
+        boolean disableNotification = Config.DISABLE_NOTIFICATION.get();
+
+        NotificationBatcher.TargetKey batchTarget = new NotificationBatcher.TargetKey(target.chatId(), target.threadId());
+        PlayerTelegramStore.StuckAlertRef existing = findLatestAlertForTarget(jobKey, targetKey);
+        if (existing != null) {
+            TelegramClient.editMessageAsync(
+                    apiBaseUrl, botToken, existing.chatId(), existing.messageId(), message, timeout, proxy
+            ).thenAccept(editRes -> {
+                if (editRes.ok()) {
+                    CraftingDashboardManager.recordNotification(batchTarget, existing.messageId(), effectiveMax);
+                } else if (CraftingDashboardManager.shouldRecreateDashboard(editRes)) {
+                    removeSingleAlertRef(jobKey, existing, store);
+                    sendNewStuckAlert(jobKey, store, playerUuid, playerName, personalBinding,
+                            batchTarget, apiBaseUrl, botToken, message, timeout, proxy, disableNotification, effectiveMax);
+                } else {
+                    String safeError = TelegramClient.redactSecrets(editRes.error());
+                    LOGGER.warn("Failed to update AE2 stuck alert messageId={} for player={}: {}",
+                            existing.messageId(), playerName, safeError);
+                }
+            });
+            return;
+        }
+
+        sendNewStuckAlert(jobKey, store, playerUuid, playerName, personalBinding,
+                batchTarget, apiBaseUrl, botToken, message, timeout, proxy, disableNotification, effectiveMax);
+    }
+
+    private static void sendNewStuckAlert(
+            Object jobKey,
+            PlayerTelegramStore store,
+            UUID playerUuid,
+            String playerName,
+            boolean personalBinding,
+            NotificationBatcher.TargetKey target,
+            String apiBaseUrl,
+            String botToken,
+            String message,
+            int timeout,
+            TelegramClient.ProxyConfig proxy,
+            boolean disableNotification,
+            int effectiveMax
+    ) {
         TelegramClient.sendMessageAsync(
-                Config.API_BASE_URL.get(),
+                apiBaseUrl,
                 botToken,
                 target.chatId(),
                 target.threadId(),
                 message,
-                Config.REQUEST_TIMEOUT_SECONDS.get(),
-                Config.proxyConfig(),
-                Config.DISABLE_NOTIFICATION.get()
+                timeout,
+                proxy,
+                disableNotification
         ).thenAccept(result -> {
             if (!result.ok()) {
                 String safeError = TelegramClient.redactSecrets(result.error());
@@ -275,6 +433,13 @@ public final class CraftingStuckWatchdog {
                     LOGGER.warn("Auto-paused Telegram notifications for player={} (HTTP 403: bot blocked or chat inaccessible)",
                             playerName);
                 }
+            } else if (result.messageId() > 0L) {
+                recordAlertRef(
+                        jobKey,
+                        new PlayerTelegramStore.StuckAlertRef(target.chatId(), target.threadId(), result.messageId()),
+                        store
+                );
+                CraftingDashboardManager.recordNotification(target, result.messageId(), effectiveMax);
             }
         });
     }
